@@ -572,7 +572,7 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 
 ## Pendientes
 
-Las mejoras de prioridad media y los detalles menores están en [`PENDIENTES.md`](./PENDIENTES.md): ciclo de vida de modelos, `/models/sse`, errores de carga, invalidación por build, multimodidad y otras mejoras opcionales.
+El archivo de trabajo `PENDIENTES.md` (no incluido en el paquete npm) recoge las mejoras de prioridad media y los detalles menores: ciclo de vida de modelos, `/models/sse`, errores de carga, invalidación por build, multimodidad y otras mejoras opcionales.
 
 ## Licencia
 
