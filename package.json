@@ -1,6 +1,6 @@
 {
   "name": "@renderxor/opencode-llamacpp-v2",
-  "version": "1.1.0",
+  "version": "1.0.2",
   "description": "Plugin llama.cpp router para OpenCode V2",
   "author": "renderxor",
   "license": "MIT",
