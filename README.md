@@ -1,6 +1,6 @@
 # opencode-llamacpp-v2
 
-Plugin llama.cpp router para OpenCode V2 (prototipo 0.1.0). Paquete npm: `opencode-llamacpp-v2`.
+Plugin llama.cpp router para OpenCode V2 (prototipo 0.1.0). Paquete npm: `@renderxor/opencode-llamacpp-v2`.
 
 **Estado:** prototipo para OpenCode **V2** (API 2.3.2). La lógica del inventario ha pasado pruebas automáticas y la interacción con la API de plugins se ha probado con un *host simulado*. **No se ha probado aún con una instancia real de OpenCode ni con tu llama.cpp**. 
 
@@ -31,7 +31,7 @@ El paquete se publica como `opencode-llamacpp-v2`.
 1. Instala el plugin:
 
    ```powershell
-   opencode plugin add opencode-llamacpp-v2@latest
+   opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
    ```
 
 2. Edita la entrada creada en `opencode.jsonc` para añadir las opciones:
@@ -40,7 +40,7 @@ El paquete se publica como `opencode-llamacpp-v2`.
    {
      "plugins": [
        {
-         "package": "opencode-llamacpp-v2@latest",
+         "package": "@renderxor/opencode-llamacpp-v2@latest",
          "options": {
            "maxOutputTokens": 32000,
            "fallbackContext": 131072
