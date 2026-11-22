@@ -53,7 +53,7 @@ Catálogo de OpenCode V2
 El plugin registra:
 
 - una integración de autenticación por API key;
-- un proveedor compatible con `@opencode/ai/providers/openai-compatible`;
+- un proveedor compatible con `@opencode/ai/providers/openai-compatible`, con ID interno `llamacpp-router`;
 - los modelos descubiertos y sus límites;
 - el comando `/llamacpp-refresh`;
 - un contrato RPC para enviar avisos a la TUI.
@@ -248,7 +248,7 @@ Para cada entrada de `GET /models`, el plugin aplica estas reglas:
 - **Herramientas**: todos los modelos publicados anuncian `capabilities.tools: true`.
 - **Fecha**: se ignora `created`, porque en el router representa la hora de la petición, no la fecha de publicación del modelo.
 
-El contexto publicado es el configurado o el efectivo de la instancia. No se divide por `--parallel`; si el servidor usa varios slots sin KV unificado, el límite por petición puede ser inferior.
+El contexto publicado es el configurado o el efectivo de la instancia. Cuando `--parallel` es mayor que 1 y el KV no es unificado, el contexto total se divide entre slots. `meta.n_ctx` se interpreta como contexto por slot y no se divide de nuevo.
 
 ## Aviso en la TUI
 
@@ -349,10 +349,11 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 - Compatible con OpenCode V2 y la API de plugins `2.3.2`.
 - No analiza plantillas Jinja ni crea variantes de razonamiento.
 - No verifica la ejecución real de tool calling.
-- No divide el contexto por `--parallel`.
+- El contexto por slot depende de que `--parallel` y `--kv-unified` estén presentes en `status.args` o en el preset.
 - No es un plugin para llama-swap.
 - Los cambios de API de OpenCode V2 pueden requerir una actualización del plugin.
 - Debe evitarse ejecutar dos plugins que modifiquen el mismo proveedor y catálogo de modelos.
+- El ID interno del proveedor es `llamacpp-router`; las referencias antiguas a `llama.cpp/...` deben actualizarse.
 - El servidor llama.cpp puede rechazar un modelo aunque su preset declare `--ctx-size` fijo.
 
 ## Seguridad

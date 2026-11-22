@@ -27,7 +27,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     const commands=[];
     const events=[];
     const connection={type:'credential',id:'cred-test'};
-    const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://192.168.2.49:8080/v1'}};
+    const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://127.0.0.1:8080/v1'}};
     const payload={data:[{
       id:'inkling-2-mini',status:{value:'unloaded',args:['llama-server','--ctx-size','131072','--fit','off']},
       architecture:{input_modalities:['text'],output_modalities:['text']},context_length:1048576,
@@ -36,8 +36,8 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
       architecture:{input_modalities:['text'],output_modalities:['text']},
     }]};
     globalThis.fetch=async (url,req)=>{
-      assert.equal(url,'http://192.168.2.49:8080/models');
-      assert.equal(req.headers.Authorization,'Bearer fake-test-secret');
+      assert.equal(url,'http://127.0.0.1:8080/models');
+      assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
       // The real router reports the request time here; it must not affect the catalog.
       payload.data[0].created=Math.floor(Date.now()/1000);
       return {ok:true,json:async()=>payload};
@@ -92,10 +92,13 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(integration.refs.get('llama.cpp').name,'llama.cpp');
     assert.equal(integration.methods[0].method.type,'key');
     assert.equal(integration.methods[0].method.form[0].key,'baseURL');
-    assert.equal(provider.last.info.settings.baseURL,'http://192.168.2.49:8080/v1');
+    assert.equal(provider.last.info.id,'llamacpp-router');
+    assert.equal(provider.last.info.settings.baseURL,'http://127.0.0.1:8080/v1');
+    assert.equal(provider.last.info.settings.apiKey,'fake-test-secret');
     assert.equal(provider.last.info.integrationID,'llama.cpp');
     assert.equal(provider.last.sourceConnection.id,'cred-test');
     assert.equal(provider.last.models.length,2);
+    assert.equal(provider.last.models[0].providerID,'llamacpp-router');
     assert.equal(provider.last.models[0].limit.context,131072);
     assert.equal(provider.last.models[0].limit.output,65536);
     assert.equal(provider.last.models[0].capabilities.tools,true);
@@ -112,12 +115,20 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(rpcEvents[0].data.variant,'success');
     assert.match(rpcEvents[0].data.message,/2 modelos/);
 
+    // Same connection and catalog, but a rotated key must update the provider.
+    credential.key='rotated-secret';
+    await commands[0].execute();
+    assert.equal(provider.reloads,reloadsAfterSetup+1);
+    assert.equal(provider.last.info.settings.apiKey,'rotated-secret');
+    assert.equal(rpcEvents.length,2);
+    assert.equal(rpcEvents[1].data.variant,'success');
+
     globalThis.fetch=async()=>({ok:false,status:500,json:async()=>({})});
     await commands[0].execute();
-    assert.equal(rpcEvents.length,2);
-    assert.equal(rpcEvents[1].name,'toast');
-    assert.equal(rpcEvents[1].data.variant,'error');
-    assert.match(rpcEvents[1].data.message,/HTTP 500/);
+    assert.equal(rpcEvents.length,3);
+    assert.equal(rpcEvents[2].name,'toast');
+    assert.equal(rpcEvents[2].data.variant,'error');
+    assert.match(rpcEvents[2].data.message,/HTTP 500/);
 
     await cleanup();
     assert.equal(rpcDisposed,true);

@@ -5,7 +5,7 @@ import { normalizeBaseURL, routerModelsURL, flagValue, configuredContext, mapMod
 const fixture = (id, ctx, max=262144, additions={}) => ({
   id, created: 1795341231, status: {
     value:'unloaded',
-    args:['llama-server.exe','--model',`D:/Modelos-GGUF/${id}.gguf`,'--jinja','--ctx-size',String(ctx),'--fit','off','--reasoning','on'],
+    args:['llama-server','--model',`/models/${id}.gguf`,'--jinja','--ctx-size',String(ctx),'--fit','off','--reasoning','on'],
   },
   architecture:{input_modalities:['text'],output_modalities:['text']},
   context_length:max,
@@ -13,8 +13,8 @@ const fixture = (id, ctx, max=262144, additions={}) => ({
 });
 
 test('/v1 base URL and reverse proxy prefix', () => {
-  assert.equal(normalizeBaseURL('http://192.168.2.49:8080/v1'), 'http://192.168.2.49:8080/v1');
-  assert.equal(normalizeBaseURL('http://192.168.2.49:8080'), 'http://192.168.2.49:8080/v1');
+  assert.equal(normalizeBaseURL('http://127.0.0.1:8080/v1'), 'http://127.0.0.1:8080/v1');
+  assert.equal(normalizeBaseURL('http://127.0.0.1:8080'), 'http://127.0.0.1:8080/v1');
   assert.equal(routerModelsURL(normalizeBaseURL('https://server/llama/v1')), 'https://server/llama/models');
   assert.throws(()=>normalizeBaseURL('ftp://host'),/http/);
   assert.throws(()=>normalizeBaseURL('http://user:secret@host'),/contraseña/);
@@ -85,6 +85,53 @@ test('prefer measured effective context if loaded', () => {
   model.status.value='loaded';
   model.memory={effective:{n_ctx:65000}};
   assert.equal(configuredContext(model).context,65000);
+});
+
+test('divides the fixed context by parallel slots without unified KV', () => {
+  const model=fixture('parallel',131072);
+  model.status.args.push('--parallel','4');
+  assert.equal(mapModel(model).context,32768);
+});
+
+test('keeps the full context with unified KV', () => {
+  const model=fixture('unified',131072);
+  model.status.args.push('--parallel','4','--kv-unified');
+  assert.equal(mapModel(model).context,131072);
+});
+
+test('reads parallel and kv-unified from the preset', () => {
+  const model=fixture('preset',131072);
+  model.status.args=['llama-server'];
+  model.status.preset='[model]\nctx-size = 131072\nparallel = 4\nkv-unified = on\n';
+  assert.equal(mapModel(model).context,131072);
+  model.status.preset='[model]\nctx-size = 131072\nparallel = 4\nkv-unified = off\n';
+  assert.equal(mapModel(model).context,32768);
+});
+
+test('divides fallback context by parallel slots', () => {
+  const model=fixture('fallback-parallel',131072);
+  model.status.args=['llama-server','--parallel','4'];
+  assert.equal(mapModel(model,{fallbackContext:65536}).context,16384);
+});
+
+test('uses meta context for sleeping models without dividing it again', () => {
+  const model=fixture('sleeping',131072);
+  model.status.value='sleeping';
+  model.status.args=['llama-server','--parallel','4'];
+  model.meta={n_ctx:65536};
+  const result=mapModel(model);
+  assert.equal(result.context,65536);
+  assert.equal(result.contextSource,'loaded-meta');
+});
+
+test('sets reasoning compatibility for auto and deepseek', () => {
+  assert.deepEqual(mapModel(fixture('auto',131072)).compatibility,{reasoningField:'reasoning_content'});
+  const deepseek=fixture('deepseek',131072);
+  deepseek.status.args.push('--reasoning-format','deepseek');
+  assert.deepEqual(mapModel(deepseek).compatibility,{reasoningField:'reasoning_content'});
+  const none=fixture('none',131072);
+  none.status.args.push('--reasoning-format','none');
+  assert.equal(mapModel(none).compatibility,undefined);
 });
 
 test('modalities and tool capability', () => {

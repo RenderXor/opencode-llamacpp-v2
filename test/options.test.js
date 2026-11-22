@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pluginOptions, DEFAULT_OUTPUT } from '../lib/options.js';
+import { pluginOptions, DEFAULT_OUTPUT, MAX_REFRESH_SECONDS } from '../lib/options.js';
 import { DEFAULT_CONTEXT } from '../lib/router.js';
 
 const defaults = {
@@ -49,4 +49,10 @@ test('los valores inválidos vuelven a los valores por defecto', () => {
 test('refreshIntervalSeconds se convierte de segundos a milisegundos', () => {
   assert.equal(pluginOptions({ refreshIntervalSeconds: 30 }).interval, 30000);
   assert.equal(pluginOptions({ refreshIntervalSeconds: 60 }).interval, 60000);
+});
+
+test('rechaza intervalos de refresco por encima del máximo', () => {
+  assert.equal(pluginOptions({ refreshIntervalSeconds: MAX_REFRESH_SECONDS }).interval, MAX_REFRESH_SECONDS * 1000);
+  assert.equal(pluginOptions({ refreshIntervalSeconds: MAX_REFRESH_SECONDS + 1 }).interval, 0);
+  assert.equal(pluginOptions({ refreshIntervalSeconds: Number.MAX_SAFE_INTEGER }).interval, 0);
 });

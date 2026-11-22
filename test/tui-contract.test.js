@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 
-test('TUI registration contract shows toasts from the RPC event', async () => {
+test('TUI registration contract shows toasts and resubscribes after reconnect', async () => {
   const source=await readFile(join(root,'tui.js'),'utf8');
   const altered=source
     .replace("from '@opencode/plugin/tui'", "from './test/mock-tui.js'")
@@ -21,22 +21,36 @@ test('TUI registration contract shows toasts from the RPC event', async () => {
     assert.equal(plugin.id,'opencode-llamacpp-v2.tui');
 
     const toasts=[];
-    let unsubscribeCalled=false;
-    let listener;
+    const listeners=[];
+    let rpcCalls=0;
+    let serverUnsubscribed=false;
+    let connectedHandler;
     const context={
       client:{rpc:definition=>{
         assert.equal(definition.id,'opencode-llamacpp-v2');
+        rpcCalls++;
         return {events:{on:(name,cb)=>{
           assert.equal(name,'toast');
-          listener=cb;
-          return ()=>{unsubscribeCalled=true;};
+          listeners.push(cb);
+          return ()=>{
+            const index=listeners.indexOf(cb);
+            if(index!==-1) listeners.splice(index,1);
+          };
         }}};
+      }},
+      data:{on:(name,cb)=>{
+        assert.equal(name,'server.connected');
+        connectedHandler=cb;
+        return ()=>{serverUnsubscribed=true;};
       }},
       ui:{toast:{show:options=>toasts.push(options)}},
     };
 
     const cleanup=await plugin.setup(context);
-    listener({data:{title:'llama.cpp',message:'Catálogo actualizado: 2 modelos',variant:'success',duration:4000}});
+    assert.equal(rpcCalls,1);
+    assert.equal(listeners.length,1);
+
+    listeners[0]({data:{title:'llama.cpp',message:'Catálogo actualizado: 2 modelos',variant:'success',duration:4000}});
     assert.deepEqual(toasts[0],{
       title:'llama.cpp',
       message:'Catálogo actualizado: 2 modelos',
@@ -44,13 +58,22 @@ test('TUI registration contract shows toasts from the RPC event', async () => {
       duration:4000,
     });
 
-    listener({data:{message:'Sin metadatos opcionales'}});
+    listeners[0]({data:{message:'Sin metadatos opcionales'}});
     assert.equal(toasts[1].title,'llama.cpp');
     assert.equal(toasts[1].variant,'info');
     assert.equal('duration' in toasts[1],false);
 
+    connectedHandler();
+    assert.equal(rpcCalls,2);
+    assert.equal(listeners.length,1);
+
+    listeners[0]({data:{message:'Tras reconectar',variant:'warning'}});
+    assert.equal(toasts[2].message,'Tras reconectar');
+    assert.equal(toasts[2].variant,'warning');
+
     cleanup();
-    assert.equal(unsubscribeCalled,true);
+    assert.equal(serverUnsubscribed,true);
+    assert.equal(listeners.length,0);
   } finally {
     await unlink(tmp).catch(()=>{});
   }
