@@ -24,14 +24,6 @@
     "llamacpp",
     "router"
   ],
-  "repository": {
-    "type": "git",
-    "url": "git+http://192.168.3.17:3000/renderxor/opencode-llamacpp-v2.git"
-  },
-  "homepage": "http://192.168.3.17:3000/renderxor/opencode-llamacpp-v2",
-  "bugs": {
-    "url": "http://192.168.3.17:3000/renderxor/opencode-llamacpp-v2/issues"
-  },
   "publishConfig": {
     "access": "public"
   },
