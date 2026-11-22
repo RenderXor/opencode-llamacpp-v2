@@ -78,20 +78,24 @@ test('parseCaps detecta enable_thinking cuando no hay niveles de esfuerzo', () =
   });
 });
 
-test('variantsFor publica none/high cuando solo hay enable_thinking', () => {
+test('variantsFor publica niveles con presupuesto cuando solo hay enable_thinking', () => {
   assert.deepEqual(
     variantsFor('qwen', { supports: false, levels: [], rejected: [], thinking: true }, {}),
     [
+      { id: 'none', body: { chat_template_kwargs: { enable_thinking: false } } },
       {
-        id: 'none',
-        settings: { reasoningEffort: 'none' },
-        body: { chat_template_kwargs: { enable_thinking: false } },
+        id: 'low',
+        body: { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 512 },
+      },
+      {
+        id: 'medium',
+        body: { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 2048 },
       },
       {
         id: 'high',
-        settings: { reasoningEffort: 'high' },
-        body: { chat_template_kwargs: { enable_thinking: true } },
+        body: { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 8192 },
       },
+      { id: 'max', body: { chat_template_kwargs: { enable_thinking: true } } },
     ],
   );
 });
@@ -153,21 +157,30 @@ test('variantsFor aplica presupuestos por nivel', () => {
   );
 });
 
-test('variantsFor combina presupuesto y chat_template_kwargs en el toggle', () => {
+test('variantsFor permite sobrescribir los presupuestos por defecto', () => {
+  const variants = variantsFor(
+    'qwen',
+    { supports: false, levels: [], rejected: [], thinking: true },
+    { budgets: { high: 4096, max: 1024 } },
+  );
   assert.deepEqual(
-    variantsFor('qwen', { supports: false, levels: [], rejected: [], thinking: true }, {
-      budgets: { high: 4096 },
-    }),
+    variants.find(variant => variant.id === 'high').body,
+    { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 4096 },
+  );
+  assert.deepEqual(
+    variants.find(variant => variant.id === 'max').body,
+    { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 1024 },
+  );
+});
+
+test('variantsFor añade el presupuesto de usuario a niveles de esfuerzo', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: true, levels: ['high'], rejected: [] }, { budgets: { high: 4096 } }),
     [
-      {
-        id: 'none',
-        settings: { reasoningEffort: 'none' },
-        body: { chat_template_kwargs: { enable_thinking: false } },
-      },
       {
         id: 'high',
         settings: { reasoningEffort: 'high' },
-        body: { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 4096 },
+        body: { reasoning_budget_tokens: 4096 },
       },
     ],
   );

@@ -5,7 +5,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.0.3` |
+| Versión | `1.0.4` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -220,12 +220,17 @@ none, minimal, low, medium, high, max
 
 Cada variant envía `reasoning_effort` en la petición. Si se configura un presupuesto, añade además `reasoning_budget_tokens`.
 
-### Modelos sin niveles: encendido/apagado
+### Modelos sin niveles: presupuesto de pensamiento
 
-Algunas plantillas no ofrecen niveles de esfuerzo, pero sí permiten activar o desactivar el pensamiento con `enable_thinking`. En ese caso el plugin publica dos variants:
+Algunas plantillas no ofrecen niveles de esfuerzo, pero sí permiten activar el pensamiento con `enable_thinking`. En ese caso el plugin replica la WebUI de llama.cpp: usa presupuestos de tokens.
 
-- `none`: desactiva el pensamiento.
-- `high`: lo activa.
+| Variant | Qué envía |
+| --- | --- |
+| `none` | `enable_thinking: false` |
+| `low` | `enable_thinking: true` + `reasoning_budget_tokens: 512` |
+| `medium` | `enable_thinking: true` + `reasoning_budget_tokens: 2048` |
+| `high` | `enable_thinking: true` + `reasoning_budget_tokens: 8192` |
+| `max` | `enable_thinking: true`, sin presupuesto |
 
 Es el caso, por ejemplo, de `qwen3.5-4b-mtp`:
 
@@ -236,7 +241,11 @@ Es el caso, por ejemplo, de `qwen3.5-4b-mtp`:
 }
 ```
 
-El variant `high` envía `reasoning_effort: high` y `chat_template_kwargs.enable_thinking: true`. En una plantilla sin niveles, el primero se ignora y el segundo activa el pensamiento. El variant `none` envía `reasoning_effort: none` y `enable_thinking: false`.
+El presupuesto no trunca la respuesta: cuando el pensamiento llega al límite, llama.cpp fuerza la etiqueta de fin de pensamiento y continúa con la respuesta normal.
+
+`max` deja el presupuesto del servidor sin tocar. Si el servidor arrancó con un `--reasoning-budget` finito, `max` hereda ese valor; para tenerlo realmente ilimitado, arranca llama.cpp con `--reasoning-budget -1` (el valor por defecto).
+
+Los presupuestos se pueden sobrescribir con `reasoning.budgets`, y también se aplican a los niveles de esfuerzo reales si se configuran.
 
 ### Cómo se descubren los niveles
 
@@ -257,7 +266,7 @@ La caché es persistente entre reinicios de OpenCode. Un modelo dormido conserva
 
 ### Presupuestos
 
-Los presupuestos son opcionales. Limitan los tokens de pensamiento y son independientes del nivel:
+Los modelos sin niveles ya usan presupuestos por defecto (`low=512`, `medium=2048`, `high=8192`). Puedes sobrescribirlos:
 
 ```jsonc
 "reasoning": {
@@ -366,7 +375,7 @@ Para cada entrada de `GET /models`, el plugin aplica estas reglas:
 - **Herramientas**: todos los modelos publicados anuncian `capabilities.tools: true`.
 - **Razonamiento**: si la instancia está cargada o dormida, se leen sus niveles de `chat_template_caps`; si no, se usa la caché del plugin.
 - **Variants**: cada nivel se publica como un variant con `settings.reasoningEffort`.
-- **Toggle**: si no hay niveles pero la plantilla usa `enable_thinking`, se publican `none` y `high`.
+- **Presupuesto**: si no hay niveles pero la plantilla usa `enable_thinking`, se publican `none/low/medium/high/max` con presupuestos 512/2048/8192.
 - **Presupuestos**: si el nivel tiene presupuesto, el variant añade `body.reasoning_budget_tokens`.
 - **Fecha**: se ignora `created`, porque en el router representa la hora de la petición, no la fecha de publicación del modelo.
 
@@ -436,7 +445,7 @@ Debe devolver, entre otros campos:
 }
 ```
 
-Si `supports_reasoning_effort` es `false` o la lista está vacía, la plantilla no ofrece niveles de esfuerzo. Si además usa `enable_thinking`, el plugin publicará el toggle `none`/`high`.
+Si `supports_reasoning_effort` es `false` o la lista está vacía, la plantilla no ofrece niveles de esfuerzo. Si además usa `enable_thinking`, el plugin publicará `none/low/medium/high/max` con presupuestos de pensamiento.
 
 ### Problemas habituales
 
@@ -469,7 +478,7 @@ Las pruebas cubren:
 - límites de salida;
 - modalidades;
 - anuncio de herramientas;
-- niveles de razonamiento, toggle `none`/`high`, presupuestos y huellas de plantilla;
+- niveles de razonamiento, presupuestos de pensamiento y huellas de plantilla;
 - caché persistente para modelos no residentes;
 - refresco al recibir el primer token de una respuesta;
 - contrato RPC/TUI del aviso;
@@ -498,7 +507,7 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 
 - Compatible con OpenCode V2 y la API de plugins `2.3.2`.
 - No analiza plantillas Jinja por su cuenta: delega en `chat_template_caps` de llama.cpp.
-- Los niveles de razonamiento dependen de la plantilla. Muchos modelos solo permiten activar o desactivar el pensamiento, no elegir esfuerzo; en esos casos se ofrecen `none` y `high`, donde `high` significa “pensamiento activado”.
+- Los niveles de razonamiento dependen de la plantilla. Muchos modelos solo permiten activar o desactivar el pensamiento, no elegir esfuerzo; en esos casos se ofrecen `none/low/medium/high/max` con presupuestos de tokens, igual que la WebUI de llama.cpp.
 - El primer mensaje tras seleccionar un modelo usa el esfuerzo por defecto del servidor; los variants aparecen después de que el modelo se cargue.
 - Un nivel declarado a mano que la plantilla no acepte produce HTTP 500.
 - Si el GGUF o la plantilla cambian en la misma ruta, la caché puede quedar obsoleta hasta la siguiente carga. Usa `/llamacpp-refresh` para revalidarla.
