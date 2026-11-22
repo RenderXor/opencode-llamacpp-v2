@@ -34,6 +34,7 @@ test('parseCaps extrae niveles, rechazados y build', () => {
     supports: true,
     levels: ['none', 'low', 'high'],
     rejected: ['bad'],
+    thinking: false,
     build: 'b12631',
   });
 });
@@ -58,8 +59,58 @@ test('parseCaps distingue un modelo sin effort de uno desconocido', () => {
     supports: false,
     levels: [],
     rejected: [],
+    thinking: false,
     build: undefined,
   });
+});
+
+test('parseCaps detecta enable_thinking cuando no hay niveles de esfuerzo', () => {
+  const caps = parseCaps({
+    chat_template: "{%- if enable_thinking is defined and enable_thinking is false %}<no_think>{% endif %}",
+    chat_template_caps: { supports_reasoning_effort: false },
+  });
+  assert.deepEqual(caps, {
+    supports: false,
+    levels: [],
+    rejected: [],
+    thinking: true,
+    build: undefined,
+  });
+});
+
+test('variantsFor publica none/high cuando solo hay enable_thinking', () => {
+  assert.deepEqual(
+    variantsFor('qwen', { supports: false, levels: [], rejected: [], thinking: true }, {}),
+    [
+      {
+        id: 'none',
+        settings: { reasoningEffort: 'none' },
+        body: { chat_template_kwargs: { enable_thinking: false } },
+      },
+      {
+        id: 'high',
+        settings: { reasoningEffort: 'high' },
+        body: { chat_template_kwargs: { enable_thinking: true } },
+      },
+    ],
+  );
+});
+
+test('variantsFor prioriza los niveles de esfuerzo sobre el toggle', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: true, levels: ['low', 'high'], rejected: [], thinking: true }, {}),
+    [
+      { id: 'low', settings: { reasoningEffort: 'low' } },
+      { id: 'high', settings: { reasoningEffort: 'high' } },
+    ],
+  );
+});
+
+test('variantsFor no publica toggle sin enable_thinking', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: false, levels: [], rejected: [], thinking: false }, {}),
+    [],
+  );
 });
 
 test('variantsFor publica solo los niveles descubiertos y válidos', () => {
@@ -98,6 +149,26 @@ test('variantsFor aplica presupuestos por nivel', () => {
     [
       { id: 'low', settings: { reasoningEffort: 'low' } },
       { id: 'high', settings: { reasoningEffort: 'high' }, body: { reasoning_budget_tokens: 4096 } },
+    ],
+  );
+});
+
+test('variantsFor combina presupuesto y chat_template_kwargs en el toggle', () => {
+  assert.deepEqual(
+    variantsFor('qwen', { supports: false, levels: [], rejected: [], thinking: true }, {
+      budgets: { high: 4096 },
+    }),
+    [
+      {
+        id: 'none',
+        settings: { reasoningEffort: 'none' },
+        body: { chat_template_kwargs: { enable_thinking: false } },
+      },
+      {
+        id: 'high',
+        settings: { reasoningEffort: 'high' },
+        body: { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 4096 },
+      },
     ],
   );
 });
@@ -210,7 +281,12 @@ test('decodeCache descarta documentos y entradas inválidas', () => {
   }), {
     version: 1,
     entries: {
-      valid: { fingerprint: 'abc', supports: false, levels: ['low'], rejected: [], capturedAt: 10 },
+      valid: { fingerprint: 'abc', supports: false, levels: ['low'], rejected: [], thinking: false, capturedAt: 10 },
     },
   });
+  const thinking = decodeCache({
+    version: 1,
+    entries: { valid: { fingerprint: 'abc', thinking: true, capturedAt: 10 } },
+  });
+  assert.equal(thinking.entries.valid.thinking, true);
 });
