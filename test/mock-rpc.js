@@ -15,5 +15,24 @@ export const LlamacppRouter = {
         required: ['message'],
       },
     },
+    progress: {
+      schema: {
+        type: 'object',
+        properties: {
+          model: { type: 'string' },
+          event: { type: 'string' },
+          status: { type: 'string' },
+          phase: { type: 'string' },
+          value: { type: 'number' },
+          stageValue: { type: 'number' },
+          current: { type: 'string' },
+          stages: { type: 'array' },
+          done: { type: 'number' },
+          total: { type: 'number' },
+          error: { type: 'string' },
+        },
+        required: ['model', 'status'],
+      },
+    },
   },
 };

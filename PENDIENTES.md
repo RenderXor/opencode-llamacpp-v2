@@ -1,6 +1,6 @@
 # Pendientes
 
-Este archivo recoge las mejoras que no forman parte del bloque de prioridad alta ya implementado (herramientas por modelo, contexto desde `context_length` y `/props`, validación de router y `?reload=1`).
+Este archivo recoge las mejoras que no forman parte del bloque de prioridad alta ya implementado (herramientas por modelo, contexto desde `context_length` y `/props`, validación de router y `?reload=1`) ni de la barra de progreso de la versión 1.2.0.
 
 ## Prioridad media
 
@@ -25,13 +25,15 @@ GET  /props            -> models_autoload, max_instances, role
 
 ### 2. Suscripción a `/models/sse`
 
-Sustituir el heurístico actual de `session.step.first-token` por eventos reales del router.
+Implementado en 1.2.0 para la barra de progreso. El heurístico de `session.step.first-token` se mantiene como respaldo.
 
-- [ ] Abrir `GET /models/sse` con la API key y `AbortSignal` para poder cerrar al apagar el plugin.
-- [ ] Procesar `status_change` (`loading`, `loaded`, `sleeping`, `unloaded`, `downloading`, `incomplete`).
-- [ ] Al pasar a `loaded`, refrescar `/props?model=<id>&autoload=false` para capturar contexto por slot, modalidades, herramientas y niveles de razonamiento antes del primer token.
-- [ ] Mostrar progreso de carga o descarga con `progress` y `memory` cuando el usuario haya pedido la acción.
-- [ ] Reconectar con backoff si el servidor se reinicia.
+- [x] Abrir `GET /models/sse` con la API key y `AbortSignal` para poder cerrar al apagar el plugin.
+- [x] Procesar `status_change` (`loading`, `loaded`, `sleeping`, `unloaded`, `downloading`, `incomplete`).
+- [x] Al pasar a `loaded`, refrescar `/props?model=<id>&autoload=false` para capturar contexto por slot, modalidades, herramientas y niveles de razonamiento antes del primer token.
+- [x] Mostrar progreso de carga o descarga con `progress` y `memory` cuando el usuario haya pedido la acción.
+- [x] Reconectar con backoff si el servidor se reinicia.
+- [x] Agregar descargas por `done/total` y repartir la carga entre `text_model`, `spec_model` y `mmproj_model`.
+- [ ] Añadir `memory` al evento de progreso para mostrar VRAM durante la carga.
 
 Nota: `GET /models/sse` también está disponible en modo de un solo modelo, pero el plugin exige modo router.
 

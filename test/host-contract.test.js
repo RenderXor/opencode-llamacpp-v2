@@ -34,6 +34,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     let propsCalls=0;
     let serverPropsCalls=0;
     let reloadCalls=0;
+    let sseCalls=0;
     const connection={type:'credential',id:'cred-test'};
     const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://127.0.0.1:8080/v1'}};
     const payload={data:[{
@@ -65,6 +66,23 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
             reasoning_effort_rejected:[],
             supports_tools:false,
             supports_tool_calls:false,
+          },
+        })};
+      }
+      if(url==='http://127.0.0.1:8080/models/sse'){
+        sseCalls++;
+        assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
+        return {ok:true,body:new ReadableStream({
+          start(controller){
+            controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify({
+              model:'inkling-2-mini',
+              event:'status_change',
+              data:{
+                status:'loading',
+                progress:{stages:['text_model','mmproj_model'],current:'text_model',value:0.5},
+              },
+            })+'\n\n'));
+            controller.close();
           },
         })};
       }
@@ -147,6 +165,21 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(propsCalls,0,'un modelo no residente no se consulta con /props');
     assert.equal(serverPropsCalls,1,'el rol del router se comprueba una vez por conexión');
     assert.equal(reloadCalls,0,'el arranque no fuerza una recarga de fuentes');
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(sseCalls,1,'se abre /models/sse una vez');
+    const progressEvents=()=>rpcEvents.filter(event=>event.name==='progress');
+    const toastEvents=()=>rpcEvents.filter(event=>event.name==='toast');
+    assert.equal(progressEvents().length,1);
+    assert.deepEqual(progressEvents()[0].data,{
+      model:'inkling-2-mini',
+      event:'status_change',
+      status:'loading',
+      phase:'load',
+      value:0.25,
+      stageValue:0.5,
+      current:'text_model',
+      stages:['text_model','mmproj_model'],
+    });
     assert.equal(provider.last.models[1].limit.context,65536);
     assert.equal(provider.last.models[1].capabilities.tools,true);
 
@@ -184,10 +217,9 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(serverPropsCalls,1,'las props del router se reutilizan durante la sesión');
     assert.equal(reloadCalls,1,'el comando manual recarga las fuentes del router');
     assert.equal(storage.sets,1,'unchanged capabilities must not rewrite the cache');
-    assert.equal(rpcEvents.length,1);
-    assert.equal(rpcEvents[0].name,'toast');
-    assert.equal(rpcEvents[0].data.variant,'success');
-    assert.match(rpcEvents[0].data.message,/2 modelos/);
+    assert.equal(toastEvents().length,1);
+    assert.equal(toastEvents()[0].data.variant,'success');
+    assert.match(toastEvents()[0].data.message,/2 modelos/);
 
     // Same connection and catalog, but a rotated key must update the provider.
     credential.key='rotated-secret';
@@ -195,15 +227,14 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(provider.reloads,reloadsAfterSetup+1);
     assert.equal(provider.last.info.settings.apiKey,'rotated-secret');
     assert.equal(reloadCalls,2);
-    assert.equal(rpcEvents.length,2);
-    assert.equal(rpcEvents[1].data.variant,'success');
+    assert.equal(toastEvents().length,2);
+    assert.equal(toastEvents()[1].data.variant,'success');
 
     globalThis.fetch=async()=>({ok:false,status:500,json:async()=>({})});
     await commands[0].execute();
-    assert.equal(rpcEvents.length,3);
-    assert.equal(rpcEvents[2].name,'toast');
-    assert.equal(rpcEvents[2].data.variant,'error');
-    assert.match(rpcEvents[2].data.message,/HTTP 500/);
+    assert.equal(toastEvents().length,3);
+    assert.equal(toastEvents()[2].data.variant,'error');
+    assert.match(toastEvents()[2].data.message,/HTTP 500/);
 
     await cleanup();
     assert.equal(rpcDisposed,true);

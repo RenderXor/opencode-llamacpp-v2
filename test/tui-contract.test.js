@@ -6,13 +6,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 
-test('TUI registration contract shows toasts and resubscribes after reconnect', async () => {
+test('TUI registration contract shows toasts and progress and resubscribes after reconnect', async () => {
   const source=await readFile(join(root,'tui.js'),'utf8');
   const altered=source
     .replace("from '@opencode/plugin/tui'", "from './test/mock-tui.js'")
-    .replace("from './rpc.js'", "from './test/mock-rpc.js'");
+    .replace("from './rpc.js'", "from './test/mock-rpc.js'")
+    .replace("from '@opentui/solid/jsx-runtime'", "from './test/mock-opentui-jsx.js'");
   assert.match(altered,/mock-tui\.js/,'source must import the TUI mock');
   assert.match(altered,/mock-rpc\.js/,'source must import the RPC mock');
+  assert.match(altered,/mock-opentui-jsx\.js/,'source must import the JSX mock');
   const tmp=join(root,`__mock_tui_${process.pid}.mjs`);
   await writeFile(tmp,altered);
   try {
@@ -21,7 +23,9 @@ test('TUI registration contract shows toasts and resubscribes after reconnect', 
     assert.equal(plugin.id,'opencode-llamacpp-v2.tui');
 
     const toasts=[];
-    const listeners=[];
+    const listeners=new Map();
+    const slots=[];
+    const state={model:'',status:'idle',value:null,current:'',stages:[]};
     let rpcCalls=0;
     let serverUnsubscribed=false;
     let connectedHandler;
@@ -30,11 +34,12 @@ test('TUI registration contract shows toasts and resubscribes after reconnect', 
         assert.equal(definition.id,'opencode-llamacpp-v2');
         rpcCalls++;
         return {events:{on:(name,cb)=>{
-          assert.equal(name,'toast');
-          listeners.push(cb);
+          if(!listeners.has(name)) listeners.set(name,[]);
+          listeners.get(name).push(cb);
           return ()=>{
-            const index=listeners.indexOf(cb);
-            if(index!==-1) listeners.splice(index,1);
+            const list=listeners.get(name);
+            const index=list.indexOf(cb);
+            if(index!==-1) list.splice(index,1);
           };
         }}};
       }},
@@ -43,14 +48,32 @@ test('TUI registration contract shows toasts and resubscribes after reconnect', 
         connectedHandler=cb;
         return ()=>{serverUnsubscribed=true;};
       }},
-      ui:{toast:{show:options=>toasts.push(options)}},
+      storage:{memory:(key,{initial})=>{
+        Object.assign(state,initial);
+        return [state,mutation=>mutation(state)];
+      }},
+      theme:{text:{base:'white'}},
+      ui:{
+        toast:{show:options=>toasts.push(options)},
+        slot:claim=>{
+          slots.push(claim);
+          return ()=>{
+            const index=slots.indexOf(claim);
+            if(index!==-1) slots.splice(index,1);
+          };
+        },
+      },
     };
 
     const cleanup=await plugin.setup(context);
     assert.equal(rpcCalls,1);
-    assert.equal(listeners.length,1);
+    assert.equal(listeners.get('toast').length,1);
+    assert.equal(listeners.get('progress').length,1);
+    assert.equal(slots.length,1);
+    assert.equal(slots[0].append,'prompt.footer.status');
+    assert.equal(slots[0].render(),null,'sin actividad no se pinta nada');
 
-    listeners[0]({data:{title:'llama.cpp',message:'Catálogo actualizado: 2 modelos',variant:'success',duration:4000}});
+    listeners.get('toast')[0]({data:{title:'llama.cpp',message:'Catálogo actualizado: 2 modelos',variant:'success',duration:4000}});
     assert.deepEqual(toasts[0],{
       title:'llama.cpp',
       message:'Catálogo actualizado: 2 modelos',
@@ -58,22 +81,44 @@ test('TUI registration contract shows toasts and resubscribes after reconnect', 
       duration:4000,
     });
 
-    listeners[0]({data:{message:'Sin metadatos opcionales'}});
+    listeners.get('toast')[0]({data:{message:'Sin metadatos opcionales'}});
     assert.equal(toasts[1].title,'llama.cpp');
     assert.equal(toasts[1].variant,'info');
     assert.equal('duration' in toasts[1],false);
 
+    listeners.get('progress')[0]({data:{
+      model:'qwen3.5-4b-mtp',
+      status:'loading',
+      value:0.25,
+      current:'text_model',
+      stages:['text_model','mmproj_model'],
+    }});
+    const loading=slots[0].render();
+    assert.equal(loading.type,'text');
+    assert.equal(loading.props.fg,'white');
+    assert.match(loading.props.children,/qwen3\.5-4b-mtp/);
+    assert.match(loading.props.children,/25%/);
+    assert.match(loading.props.children,/█/);
+    assert.match(loading.props.children,/░/);
+
+    listeners.get('progress')[0]({data:{model:'qwen3.5-4b-mtp',status:'loaded',value:1}});
+    const loaded=slots[0].render();
+    assert.match(loaded.props.children,/100%/);
+
     connectedHandler();
     assert.equal(rpcCalls,2);
-    assert.equal(listeners.length,1);
+    assert.equal(listeners.get('toast').length,1);
+    assert.equal(listeners.get('progress').length,1);
 
-    listeners[0]({data:{message:'Tras reconectar',variant:'warning'}});
+    listeners.get('toast')[0]({data:{message:'Tras reconectar',variant:'warning'}});
     assert.equal(toasts[2].message,'Tras reconectar');
     assert.equal(toasts[2].variant,'warning');
 
     cleanup();
     assert.equal(serverUnsubscribed,true);
-    assert.equal(listeners.length,0);
+    assert.equal(listeners.get('toast').length,0);
+    assert.equal(listeners.get('progress').length,0);
+    assert.equal(slots.length,0);
   } finally {
     await unlink(tmp).catch(()=>{});
   }

@@ -1,14 +1,30 @@
 import { Plugin } from '@opencode/plugin/tui';
+import { jsx } from '@opentui/solid/jsx-runtime';
 import { LlamacppRouter } from './rpc.js';
+import { formatProgressBar, progressPercent } from './lib/progress.js';
 
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
+const BAR_WIDTH = 10;
+const VISIBLE = new Set(['loading', 'downloading', 'loaded', 'failed']);
 
 export default Plugin.define({
   id: 'opencode-llamacpp-v2.tui',
   setup(context) {
     const currentDirectory = context.location?.directory ?? context.data?.location?.default?.().directory;
+    const initialProgress = { model: '', status: 'idle', value: null, current: '', stages: [], phase: '' };
+    let progress;
+    let setProgress;
+    if (typeof context.storage?.memory === 'function') {
+      [progress, setProgress] = context.storage.memory('llamacpp-progress', { initial: initialProgress });
+    } else {
+      progress = { ...initialProgress };
+      setProgress = mutation => mutation(progress);
+    }
+
     let unsubscribe = () => {};
+    let disposeSlot = () => {};
     let stopServerEvents = () => {};
+    let hideTimer;
     let closed = false;
 
     const onToast = event => {
@@ -23,12 +39,76 @@ export default Plugin.define({
       });
     };
 
+    const onProgress = event => {
+      if (currentDirectory && event?.location?.directory && event.location.directory !== currentDirectory) return;
+      const data = event?.data;
+      if (!data || typeof data.model !== 'string' || data.status === 'reload') return;
+      const value = typeof data.value === 'number' && Number.isFinite(data.value) ? data.value : undefined;
+      setProgress(draft => {
+        draft.model = data.model;
+        draft.status = data.status;
+        draft.value = value ?? (data.status === 'loaded' ? 1 : null);
+        draft.current = typeof data.current === 'string' ? data.current : '';
+        draft.stages = Array.isArray(data.stages) ? data.stages.filter(stage => typeof stage === 'string') : [];
+        draft.phase = typeof data.phase === 'string' ? data.phase : '';
+      });
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = undefined;
+      }
+      if (data.status === 'loaded') {
+        hideTimer = setTimeout(() => {
+          hideTimer = undefined;
+          setProgress(draft => { draft.status = 'idle'; draft.value = null; });
+        }, 2000);
+      } else if (data.status === 'failed' || data.status === 'unloaded' || data.status === 'incomplete') {
+        hideTimer = setTimeout(() => {
+          hideTimer = undefined;
+          setProgress(draft => { draft.status = 'idle'; draft.value = null; });
+        }, 3000);
+      }
+    };
+
+    const renderProgress = () => {
+      if (!progress || !VISIBLE.has(progress.status)) return null;
+      const model = typeof progress.model === 'string' && progress.model ? progress.model : 'llama.cpp';
+      const short = model.length > 22 ? `${model.slice(0, 21)}…` : model;
+      if (progress.status === 'failed') {
+        return jsx('text', { fg: context.theme?.text?.base, children: `${short}: error al cargar` });
+      }
+      const value = Number.isFinite(progress.value) ? progress.value : progress.status === 'loaded' ? 1 : undefined;
+      if (value === undefined) {
+        const verb = progress.status === 'downloading' || progress.phase === 'download' ? 'descargando…' : 'cargando…';
+        return jsx('text', { fg: context.theme?.text?.base, children: `${short} ${verb}` });
+      }
+      const bar = formatProgressBar(value, BAR_WIDTH);
+      const percent = progressPercent(value);
+      const stage = progress.status === 'loading' && progress.current ? ` ${progress.current}` : '';
+      return jsx('text', { fg: context.theme?.text?.base, children: `${short}${stage} ${bar} ${percent}%` });
+    };
+
+    try {
+      if (typeof context.ui?.slot === 'function') {
+        disposeSlot = context.ui.slot({ append: 'prompt.footer.status', render: renderProgress });
+      }
+    } catch (error) {
+      console.warn(`[opencode-llamacpp-v2] No se pudo registrar la barra de progreso: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
     const subscribe = () => {
       if (closed) return;
       try {
         const router = context.client.rpc(LlamacppRouter);
-        const off = router.events.on('toast', onToast);
-        unsubscribe = typeof off === 'function' ? off : () => {};
+        const offs = [];
+        const offToast = router.events.on('toast', onToast);
+        if (typeof offToast === 'function') offs.push(offToast);
+        const offProgress = router.events.on('progress', onProgress);
+        if (typeof offProgress === 'function') offs.push(offProgress);
+        unsubscribe = () => {
+          for (const off of offs) {
+            try { off(); } catch { /* The previous subscription may already be closed. */ }
+          }
+        };
       } catch (error) {
         console.warn(`[opencode-llamacpp-v2] No se pudo suscribir a los avisos de la TUI: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -58,6 +138,11 @@ export default Plugin.define({
 
     return () => {
       closed = true;
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = undefined;
+      }
+      try { disposeSlot(); } catch { /* Optional slot. */ }
       try { stopServerEvents(); } catch { /* Optional listener. */ }
       try { unsubscribe(); } catch { /* Already unsubscribed. */ }
     };

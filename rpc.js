@@ -17,5 +17,25 @@ export const LlamacppRouter = Rpc.define({
         additionalProperties: false,
       },
     },
+    progress: {
+      schema: {
+        type: 'object',
+        properties: {
+          model: { type: 'string' },
+          event: { type: 'string' },
+          status: { type: 'string' },
+          phase: { type: 'string', enum: ['load', 'download'] },
+          value: { type: 'number' },
+          stageValue: { type: 'number' },
+          current: { type: 'string' },
+          stages: { type: 'array', items: { type: 'string' } },
+          done: { type: 'number' },
+          total: { type: 'number' },
+          error: { type: 'string' },
+        },
+        required: ['model', 'status'],
+        additionalProperties: false,
+      },
+    },
   },
 });

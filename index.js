@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
-import { normalizeBaseURL, routerModelsURL, serverPropsURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
+import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
 import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache } from './lib/reasoning.js';
+import { parseProgressEvent } from './lib/progress.js';
+import { readSSE } from './lib/sse.js';
 import { pluginOptions } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
@@ -140,6 +142,8 @@ export default Plugin.define({
       snapshot: null,
       signature: null,
       server: null,
+      progressStream: null,
+      progressDisabled: null,
       cache: decodeCache(undefined),
       cacheSignature: '',
       captured: new Set(),
@@ -204,6 +208,98 @@ export default Plugin.define({
       }
     }
 
+    function wait(ms, signal) {
+      return new Promise(resolve => {
+        if (signal.aborted) return resolve();
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
+
+    function stopProgressStream() {
+      const stream = state.progressStream;
+      if (!stream) return;
+      state.progressStream = null;
+      try { stream.controller.abort(); } catch { /* Already closed. */ }
+    }
+
+    let progressEmitError = false;
+
+    /**
+     * Subscribes to the router's /models/sse while the connection is active.
+     * The stream carries real loading progress (`progress.value` in [0, 1])
+     * and download progress. It reconnects with backoff after a restart.
+     */
+    function ensureProgressStream(baseURL, apiKey, identity) {
+      const streamKey = `${identity ?? ''}|${baseURL}`;
+      if (state.progressDisabled === streamKey) return;
+      const keyHash = createHash('sha256').update(apiKey).digest('hex');
+      const current = state.progressStream;
+      if (current && current.identity === identity && current.baseURL === baseURL && current.keyHash === keyHash) return;
+      stopProgressStream();
+      const controller = new AbortController();
+      state.progressStream = { identity, baseURL, keyHash, controller };
+      void (async () => {
+        let delay = 1000;
+        try {
+          while (!controller.signal.aborted && !closing) {
+            try {
+              const response = await fetch(serverSSEURL(baseURL), {
+                method: 'GET',
+                redirect: 'error',
+                headers: {
+                  Accept: 'text/event-stream',
+                  ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+                },
+                signal: controller.signal,
+              });
+              if (!response.ok || !response.body) {
+                const error = new Error(`GET /models/sse: HTTP ${response.status}`);
+                error.status = response.status;
+                throw error;
+              }
+              delay = 1000;
+              await readSSE(response.body, payload => {
+                const event = parseProgressEvent(payload);
+                if (!event) return;
+                if (event.event === 'models_reload') {
+                  void scheduleRefresh().catch(() => {});
+                  return;
+                }
+                rpc.events.emit('progress', event).then(
+                  () => { progressEmitError = false; },
+                  error => {
+                    if (progressEmitError) return;
+                    progressEmitError = true;
+                    console.warn(`[opencode-llamacpp-v2] No se pudo emitir el progreso: ${error instanceof Error ? error.message : String(error)}`);
+                  },
+                );
+                if (event.status === 'loaded' || event.status === 'unloaded' || event.status === 'sleeping' || event.status === 'failed') {
+                  void scheduleRefresh().catch(() => {});
+                }
+              }, controller.signal);
+              if (!controller.signal.aborted) await wait(delay, controller.signal);
+            } catch (error) {
+              if (controller.signal.aborted || closing) break;
+              if (error?.status === 404 || error?.status === 405) {
+                state.progressDisabled = streamKey;
+                console.warn('[opencode-llamacpp-v2] El router no expone /models/sse; la barra de progreso queda desactivada');
+                break;
+              }
+              if (error?.status === 401 || error?.status === 403) break;
+              await wait(delay, controller.signal);
+              delay = Math.min(delay * 2, 30000);
+            }
+          }
+        } finally {
+          if (state.progressStream?.controller === controller) state.progressStream = null;
+        }
+      })();
+    }
+
     async function refresh({ reload = false } = {}) {
       if (closing) return { status: 'closing' };
       const connection = await ctx.integration.connection.active(PROVIDER_ID);
@@ -213,16 +309,27 @@ export default Plugin.define({
         state.snapshot = null;
         state.signature = null;
         state.server = null;
+        state.progressDisabled = null;
+        stopProgressStream();
         state.captured.clear();
         await ctx.provider.reload(); // Remove the previous account's catalog immediately.
       }
-      if (!connection) return { status: 'no-connection' };
+      if (!connection) {
+        stopProgressStream();
+        return { status: 'no-connection' };
+      }
 
       const credential = await ctx.integration.connection.resolve(connection);
-      if (credential?.type !== 'key') throw new Error('La conexión debe usar una API key');
+      if (credential?.type !== 'key') {
+        stopProgressStream();
+        throw new Error('La conexión debe usar una API key');
+      }
       const meta = credential.metadata;
       const urlInput = typeof meta?.baseURL === 'string' ? meta.baseURL : undefined;
-      if (!urlInput) throw new Error('Esta conexión no tiene URL; reconéctala mediante /connect');
+      if (!urlInput) {
+        stopProgressStream();
+        throw new Error('Esta conexión no tiene URL; reconéctala mediante /connect');
+      }
       const baseURL = normalizeBaseURL(urlInput);
 
       // Router-level props: role validation, autoload and capacity. These
@@ -238,12 +345,15 @@ export default Plugin.define({
         }
       }
 
+      ensureProgressStream(baseURL, credential.key, identity);
+
       let catalog;
       try {
         catalog = await fetchCatalog(baseURL, credential.key, options, state.cache, { reload });
       } catch (error) {
         if (error?.status === 404) state.server = null; // A restarted server may have a different role.
         if (error?.status === 401 || error?.status === 403) {
+          stopProgressStream();
           try {
             await ctx.integration.connection.status({
               integrationID: PROVIDER_ID, connection,
@@ -396,6 +506,7 @@ export default Plugin.define({
     await scheduleRefresh().catch(() => {});
     return async () => {
       closing = true;
+      stopProgressStream();
       controller.abort();
       if (timer) clearInterval(timer);
       await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose()]);

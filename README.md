@@ -5,7 +5,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.1.0` |
+| Versión | `1.2.0` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -41,6 +41,7 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 - Mantiene el último inventario válido de la misma conexión ante fallos temporales.
 - Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
+- Escucha `GET /models/sse` y muestra el progreso de carga o descarga en la TUI.
 
 ## Cómo funciona
 
@@ -213,6 +214,20 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 - `/llamacpp-refresh` consulta `/models?reload=1`, recarga las fuentes del router y actualiza el catálogo.
 - Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
 - Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
+
+## Progreso de carga
+
+Mientras el router carga un modelo, el plugin escucha `GET /models/sse` y muestra en el footer de la TUI el modelo, la etapa y una barra con porcentaje. También muestra el progreso de descarga.
+
+```text
+qwen3.5-4b-mtp text_model ███░░░░░░░ 25%
+```
+
+- Funciona con cargas iniciadas por OpenCode, por la WebUI o con `POST /models/load`.
+- El porcentaje se reparte entre etapas: `text_model`, `spec_model` y `mmproj_model`.
+- Las descargas agregan `done/total` de todos los ficheros.
+- Si el router no expone `/models/sse`, la barra se desactiva y el resto del plugin sigue funcionando.
+- Requiere una build de llama.cpp que emita `progress` en `status_change`; `b12631` lo hace.
 
 ## Thinking effort
 
@@ -500,6 +515,7 @@ Las pruebas cubren:
 - modalidades, incluidas las correcciones de `/props`;
 - detección de herramientas según `supports_tools` y `supports_tool_calls`;
 - validación del rol de router, catálogo con `status` por modelo y recarga de fuentes con `?reload=1`;
+- progreso de carga y descarga: parser SSE, agregación por etapas y barra de la TUI;
 - niveles de razonamiento, presupuestos de pensamiento y huellas de plantilla;
 - caché persistente para modelos no residentes;
 - refresco al recibir el primer token de una respuesta;
@@ -532,10 +548,12 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 ├── index.js          # Plugin de servidor: integración, proveedor y comando
 ├── lib/
 │   ├── options.js    # Valores por defecto y resolución de opciones
+│   ├── progress.js   # Parseo y formato del progreso de carga y descarga
 │   ├── reasoning.js  # Capacidades, variants, huellas y caché de razonamiento
-│   └── router.js     # Descubrimiento y normalización de modelos
-├── rpc.js            # Contrato RPC para avisos de la TUI
-├── tui.js            # Parte TUI: suscripción y toasts
+│   ├── router.js     # Descubrimiento y normalización de modelos
+│   └── sse.js        # Parser de Server-Sent Events del router
+├── rpc.js            # Contrato RPC para avisos y progreso de la TUI
+├── tui.js            # Parte TUI: toasts, barra de progreso y suscripciones
 ├── test/             # Pruebas unitarias y de contrato
 ├── scripts/
 │   └── e2e-router.mjs # Prueba manual contra un router llama.cpp real

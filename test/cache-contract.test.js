@@ -46,6 +46,9 @@ test('un modelo no cargado reutiliza los niveles guardados en caché', async () 
         serverPropsCalls++;
         return { ok: true, json: async () => ({ role: 'router', models_autoload: true }) };
       }
+      if (url === 'http://127.0.0.1:8080/models/sse') {
+        return { ok: true, body: new ReadableStream({ start(controller) { controller.close(); } }) };
+      }
       if (url.includes('/props?model=')) {
         propsCalls++;
         return { ok: false, status: 400, json: async () => ({}) };
