@@ -10,7 +10,7 @@ Plugin para OpenCode V2 que integra un servidor **llama.cpp en modo router** y p
 
 ## Estado
 
-Prototipo funcional. La lógica de descubrimiento, normalización y mapeo de modelos está cubierta por pruebas automáticas y por un host OpenCode simulado. Falta la validación extremo a extremo en una instalación real de OpenCode.
+Prototipo funcional.
 
 ## Características
 
