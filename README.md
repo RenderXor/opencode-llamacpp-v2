@@ -105,6 +105,8 @@ Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
 La instalación manual es útil para desarrollo, pruebas o entornos sin acceso a npm.
 
+El directorio debe contener `index.js`, `rpc.js`, `tui.js`, `lib/options.js`, `lib/router.js` y `package.json`.
+
 ### Windows
 
 1. Copia el contenido del repositorio en:
@@ -203,7 +205,7 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 
 ## Opciones
 
-Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`.
+Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`. Todas son opcionales: si no se declara ninguna, se aplican los valores por defecto del código.
 
 | Campo | Predeterminado | Descripción |
 | --- | --- | --- |
@@ -213,7 +215,15 @@ Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`.
 
 Si una opción no se declara en `opencode.jsonc`, se aplica su valor por defecto desde el código. Si se declara, su valor prevalece sobre el valor por defecto.
 
-Ejemplo:
+Configuración mínima, sin opciones:
+
+```jsonc
+{
+  "plugins": ["@renderxor/opencode-llamacpp-v2@latest"]
+}
+```
+
+Ejemplo con todas las opciones:
 
 ```jsonc
 "options": {
@@ -307,6 +317,7 @@ Las pruebas cubren:
 
 - extracción de contexto con `--fit` activo o ausente;
 - contexto de fallback configurable;
+- resolución de opciones por defecto y overrides;
 - modelos no disponibles;
 - variantes de argumentos;
 - límites de salida;
@@ -323,6 +334,7 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 .
 ├── index.js          # Plugin de servidor: integración, proveedor y comando
 ├── lib/
+│   ├── options.js    # Valores por defecto y resolución de opciones
 │   └── router.js     # Descubrimiento y normalización de modelos
 ├── rpc.js            # Contrato RPC para avisos de la TUI
 ├── tui.js            # Parte TUI: suscripción y toasts
