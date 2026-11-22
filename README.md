@@ -1,68 +1,111 @@
 # opencode-llamacpp-v2
 
-Plugin para OpenCode V2 que integra un servidor **llama.cpp en modo router** y publica sus modelos en el catálogo de OpenCode.
+Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router** y publica sus modelos en el catálogo de OpenCode.
 
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
+| Versión | `1.0.0` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
-## Estado
+## Qué es
 
-Prototipo funcional.
+`opencode-llamacpp-v2` conecta OpenCode con un servidor llama.cpp que ejecuta varios modelos mediante el modo router de `llama-server`. El plugin descubre los modelos disponibles, obtiene su contexto y capacidades, y los publica como un proveedor compatible con la API de OpenAI.
+
+El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que expone el servidor y a traducirlo al modelo de datos de OpenCode V2.
 
 ## Características
 
 - Añade la integración `llama.cpp` a `/connect`.
-- Solicita la URL del servidor y la API key. OpenCode conserva las credenciales; el plugin no escribe claves en archivos propios.
-- Descubre los modelos mediante `GET /models`, sin cargarlos.
-- Obtiene el contexto configurado desde `--ctx-size`, `-c` o `-ctx` en `status.args`; si no aparece, lo lee de `status.preset`.
-- Acepta un contexto explícito aunque `--fit` esté activo. `--fit` solo ajusta argumentos no fijados.
-- Usa `memory.effective.n_ctx` o `meta.n_ctx` para una instancia cargada cuando están disponibles.
-- Aplica `fallbackContext` cuando no hay contexto explícito ni efectivo.
-- Ignora `created` de `/models`: en el router ese campo representa la hora de la petición, no la fecha de publicación del modelo.
-- Traslada las modalidades de entrada y salida, el nombre y el contexto al catálogo V2.
-- Anuncia `capabilities.tools: true` para todos los modelos. llama.cpp soporta tool calling mediante `--jinja`; el plugin no ejecuta una prueba real de herramientas.
-- Publica `limit.output` con un tope configurable, ajustado al contexto y a `--n-predict` cuando es positivo.
-- Actualiza el catálogo al arrancar, al conectar o cambiar de cuenta y mediante `/llamacpp-refresh`.
-- Mantiene el último inventario válido de la misma conexión ante un fallo temporal del servidor.
-- Evita mezclar el inventario de una conexión anterior después de cambiar de cuenta.
+- Solicita la URL del servidor y la API key.
+- Descubre los modelos con `GET /models`, sin cargarlos.
+- Obtiene el contexto configurado desde `--ctx-size`, `-c` o `-ctx`, o desde `status.preset`.
+- Acepta contexto explícito aunque `--fit` esté activo.
+- Usa `memory.effective.n_ctx` o `meta.n_ctx` para instancias cargadas.
+- Aplica un contexto de fallback configurable cuando no hay contexto explícito ni efectivo.
+- Traslada modalidades de entrada y salida, nombre y contexto al catálogo de OpenCode.
+- Anuncia `capabilities.tools: true` para todos los modelos.
+- Publica un límite de salida configurable, ajustado al contexto y a `--n-predict`.
+- Actualiza el catálogo al arrancar, al conectar o cambiar de cuenta y con `/llamacpp-refresh`.
+- Mantiene el último inventario válido de la misma conexión ante fallos temporales.
+- Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
+- Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
+
+## Cómo funciona
+
+```text
+/connect
+   │
+   ▼
+Integración llama.cpp
+   │  URL + API key
+   ▼
+GET /models del router llama.cpp
+   │
+   ▼
+Normalización de modelos, contexto y capacidades
+   │
+   ▼
+Catálogo de OpenCode V2
+```
+
+El plugin registra:
+
+- una integración de autenticación por API key;
+- un proveedor compatible con `@opencode/ai/providers/openai-compatible`;
+- los modelos descubiertos y sus límites;
+- el comando `/llamacpp-refresh`;
+- un contrato RPC para enviar avisos a la TUI.
 
 ## Requisitos
 
 - OpenCode V2 con la API de plugins `2.3.x`.
 - Un servidor llama.cpp en modo router que exponga `GET /models`.
 - Acceso de red desde OpenCode al servidor llama.cpp.
-- Node.js y npm para la instalación manual del paquete.
+- Node.js y npm para la instalación manual.
+
+El servidor llama.cpp puede arrancarse con `--models-dir`, `--models-preset` o ambos. Si se usa autenticación, debe configurarse `--api-key`.
 
 ## Instalación desde npm
 
-1. Instala el plugin:
+La instalación recomendada es mediante el CLI de OpenCode.
 
-   ```powershell
-   opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
-   ```
+### Windows
 
-2. Añade las opciones en la entrada creada dentro de `opencode.jsonc`:
+```powershell
+opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
+```
 
-   ```jsonc
-   {
-     "plugins": [
-       {
-         "package": "@renderxor/opencode-llamacpp-v2@latest",
-         "options": {
-           "maxOutputTokens": 32000,
-           "fallbackContext": 131072
-         }
-       }
-     ]
-   }
-   ```
+### Linux
 
-3. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
+```bash
+opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
+```
+
+Después, añade las opciones en la entrada creada dentro de `opencode.jsonc`:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@renderxor/opencode-llamacpp-v2@latest",
+      "options": {
+        "maxOutputTokens": 32000,
+        "fallbackContext": 131072
+      }
+    }
+  ]
+}
+```
+
+Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
 ## Instalación manual
+
+La instalación manual es útil para desarrollo, pruebas o entornos sin acceso a npm.
+
+### Windows
 
 1. Copia el contenido del repositorio en:
 
@@ -70,16 +113,12 @@ Prototipo funcional.
    %USERPROFILE%\.config\opencode\extensions\opencode-llamacpp-v2
    ```
 
-   El directorio debe contener `index.js`, `lib/router.js`, `rpc.js`, `tui.js` y `package.json`.
-
-2. Instala la dependencia de OpenCode V2:
+2. Instala la dependencia:
 
    ```powershell
    cd "$env:USERPROFILE\.config\opencode\extensions\opencode-llamacpp-v2"
    npm install --omit=dev
    ```
-
-   El plugin utiliza `@opencode/plugin` **2.3.2**. Con otra versión de OpenCode V2 debe verificarse la compatibilidad.
 
 3. Añade el plugin a `opencode.jsonc`:
 
@@ -97,11 +136,44 @@ Prototipo funcional.
    }
    ```
 
-4. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
+### Linux
+
+1. Copia el contenido del repositorio en:
+
+   ```text
+   ~/.config/opencode/extensions/opencode-llamacpp-v2
+   ```
+
+2. Instala la dependencia:
+
+   ```bash
+   cd ~/.config/opencode/extensions/opencode-llamacpp-v2
+   npm install --omit=dev
+   ```
+
+3. Añade el plugin a `opencode.jsonc`:
+
+   ```jsonc
+   {
+     "plugins": [
+       {
+         "package": "./extensions/opencode-llamacpp-v2",
+         "options": {
+           "maxOutputTokens": 32000,
+           "fallbackContext": 131072
+         }
+       }
+     ]
+   }
+   ```
+
+El paquete utiliza `@opencode/plugin` **2.3.2**. Con otra versión de OpenCode V2 debe verificarse la compatibilidad.
 
 ## Conexión
 
-En `/connect` → `llama.cpp`, introduce la URL del servidor y la API key configurada en llama.cpp.
+1. Abre `/connect` en OpenCode.
+2. Selecciona `llama.cpp`.
+3. Introduce la URL del servidor.
 
 La URL puede incluir o omitir el sufijo `/v1`:
 
@@ -110,30 +182,33 @@ http://127.0.0.1:8080/v1
 http://127.0.0.1:8080
 ```
 
-Sustituye `127.0.0.1:8080` por la dirección y el puerto reales del servidor. El plugin conserva prefijos de proxy al construir la ruta `/models`.
+Sustituye `127.0.0.1:8080` por la dirección y el puerto del servidor. Si el servidor está detrás de un proxy con prefijo, incluye ese prefijo en la URL.
 
-## Descubrimiento de modelos
+4. Introduce la API key configurada en llama.cpp mediante `--api-key`.
+5. Confirma la conexión.
 
-El plugin consulta `GET /models` relativo a `/v1`. Para cada modelo:
+Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una actualización después de modificar presets:
 
-- Contexto explícito: `--ctx-size`, `-c` o `-ctx` en `status.args`, o `ctx-size` en `status.preset`.
-- Contexto efectivo: `memory.effective.n_ctx` o `meta.n_ctx` si la instancia está cargada.
-- Fallback: `fallbackContext` cuando no hay contexto explícito ni efectivo.
-- Modalidades: `architecture.input_modalities` y `architecture.output_modalities`.
-- Salida: solo se publican modelos con salida de texto.
-- Estado: se omiten los modelos en descarga, incompletos o con la última carga fallida.
-- Herramientas: todos los modelos publicados anuncian `capabilities.tools: true`.
+```text
+/llamacpp-refresh
+```
 
-El contexto publicado es el configurado o el efectivo de la instancia. No se divide por `--parallel`; si el servidor usa varios slots sin KV unificado, el límite por petición puede ser inferior.
+## Uso
+
+- El selector de modelos muestra los modelos publicados por el router.
+- Cada modelo conserva el contexto configurado o el contexto efectivo de la instancia.
+- `/llamacpp-refresh` vuelve a consultar `/models` y actualiza el catálogo.
+- Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
+- Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
 
 ## Opciones
 
-Las opciones se añaden al objeto del plugin dentro de `plugins`:
+Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`.
 
 | Campo | Predeterminado | Descripción |
 | --- | --- | --- |
 | `maxOutputTokens` | `32000` | Tope de salida solicitado por OpenCode. Se ajusta al contexto y a un `--n-predict` positivo. No es una capacidad máxima detectada del GGUF. |
-| `fallbackContext` | `131072` | Contexto aplicado cuando el modelo no declara `--ctx-size` ni ofrece un contexto efectivo. `0` desactiva el fallback y omite esos modelos. |
+| `fallbackContext` | `131072` | Contexto aplicado cuando el modelo no declara `--ctx-size` ni ofrece contexto efectivo. `0` desactiva el fallback y omite esos modelos. |
 | `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor mayor o igual que `30` activa consultas periódicas. |
 
 Ejemplo:
@@ -148,17 +223,44 @@ Ejemplo:
 
 `fallbackContext` es una suposición configurable. Si algún modelo tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
 
+## Descubrimiento de modelos
+
+Para cada entrada de `GET /models`, el plugin aplica estas reglas:
+
+- **Contexto explícito**: `--ctx-size`, `-c` o `-ctx` en `status.args`, o `ctx-size` en `status.preset`.
+- **Contexto efectivo**: `memory.effective.n_ctx` o `meta.n_ctx` si la instancia está cargada.
+- **Fallback**: `fallbackContext` cuando no existe contexto explícito ni efectivo.
+- **Modalidades**: `architecture.input_modalities` y `architecture.output_modalities`.
+- **Salida**: solo se publican modelos con salida de texto.
+- **Estado**: se omiten modelos en descarga, incompletos o con la última carga fallida.
+- **Herramientas**: todos los modelos publicados anuncian `capabilities.tools: true`.
+- **Fecha**: se ignora `created`, porque en el router representa la hora de la petición, no la fecha de publicación del modelo.
+
+El contexto publicado es el configurado o el efectivo de la instancia. No se divide por `--parallel`; si el servidor usa varios slots sin KV unificado, el límite por petición puede ser inferior.
+
 ## Aviso en la TUI
 
 `/llamacpp-refresh` utiliza un contrato RPC (`rpc.js`) y una parte TUI (`tui.js`). El servidor emite un evento `toast` con el resultado del refresco y la TUI lo convierte en un aviso mediante `ui.toast.show`.
 
-El aviso solo se muestra al ejecutar el comando manualmente. No aparece en arranques, cambios de credencial ni refrescos periódicos. En modo headless o sin TUI, el resultado queda únicamente en el log.
+El aviso solo se muestra al ejecutar el comando manualmente. No aparece en arranques, cambios de credencial ni refrescos periódicos. En modo headless o sin TUI, el resultado queda únicamente en el log del servidor.
 
 ## Diagnóstico
 
-El servidor debe devolver un objeto JSON con la estructura `{ "data": [...] }` en `GET /models`.
+### Comprobar el rol del servidor
 
-Comprobación desde PowerShell:
+```bash
+curl -s http://127.0.0.1:8080/props | jq '.role'
+```
+
+Debe devolver:
+
+```text
+"router"
+```
+
+### Comprobar el catálogo
+
+Windows:
 
 ```powershell
 $url = "http://127.0.0.1:8080"
@@ -168,15 +270,34 @@ $r = Invoke-RestMethod -Uri "$url/models" -Headers $headers
 $r.data | Select-Object id, @{N="Ctx";E={$_.status.args -join ' '}} | Select-Object -First 5
 ```
 
-Los modelos sin `--ctx-size` válido ni contexto efectivo se publican con `fallbackContext`. Si `fallbackContext` es `0`, se omiten. Los modelos en descarga, incompletos o con la última carga fallida se omiten siempre.
+Linux:
 
-Ante un error de autenticación, conexión o payload, el plugin registra un aviso `[opencode-llamacpp-v2]` en el log del servidor.
+```bash
+curl -s \
+  -H "Authorization: Bearer $LLAMA_API_KEY" \
+  http://127.0.0.1:8080/models \
+  | jq '.data[] | {id, status: .status.value, args: .status.args}'
+```
+
+El servidor debe devolver un objeto JSON con la estructura `{ "data": [...] }`.
+
+### Problemas habituales
+
+| Síntoma | Comprobación |
+| --- | --- |
+| `llama.cpp` no aparece en `/connect` | Verifica que el plugin esté cargado con `opencode plugin list` y que OpenCode se haya reiniciado. |
+| No aparecen modelos | Comprueba que `/models` devuelva `data` y que los modelos tengan contexto explícito o cargado. |
+| Error de autenticación | Revisa la API key y el flag `--api-key` del servidor. |
+| Contexto incorrecto | Revisa `--ctx-size`, `--parallel`, `--kv-unified` y `fallbackContext`. |
+| No se muestra el aviso de `/llamacpp-refresh` | El aviso requiere la parte TUI y una conexión TUI activa. En headless solo queda el log. |
+
+El plugin registra los errores con el prefijo `[opencode-llamacpp-v2]` en el log del servidor.
 
 ## Pruebas
 
 Desde el directorio del plugin:
 
-```powershell
+```bash
 npm test
 ```
 
@@ -192,19 +313,40 @@ Las pruebas cubren:
 - contrato RPC/TUI del aviso;
 - contrato de registro con un host OpenCode simulado.
 
-No sustituyen una validación extremo a extremo en OpenCode real.
+No sustituyen una validación extremo a extremo en una instalación real de OpenCode.
 
-## Limitaciones
+## Estructura del proyecto
 
+```text
+.
+├── index.js          # Plugin de servidor: integración, proveedor y comando
+├── lib/
+│   └── router.js     # Descubrimiento y normalización de modelos
+├── rpc.js            # Contrato RPC para avisos de la TUI
+├── tui.js            # Parte TUI: suscripción y toasts
+├── test/             # Pruebas unitarias y de contrato
+├── package.json
+├── LICENSE
+└── README.md
+```
+
+## Compatibilidad y limitaciones
+
+- Compatible con OpenCode V2 y la API de plugins `2.3.2`.
 - No analiza plantillas Jinja ni crea variantes de razonamiento.
 - No verifica la ejecución real de tool calling.
 - No divide el contexto por `--parallel`.
 - No es un plugin para llama-swap.
-- HTTP sin TLS no cifra el tráfico: la API key viaja en la petición. En redes no confiables debe usarse HTTPS o un proxy.
 - Los cambios de API de OpenCode V2 pueden requerir una actualización del plugin.
 - Debe evitarse ejecutar dos plugins que modifiquen el mismo proveedor y catálogo de modelos.
 - El servidor llama.cpp puede rechazar un modelo aunque su preset declare `--ctx-size` fijo.
-- El aviso de `/llamacpp-refresh` requiere la parte TUI y una conexión TUI activa.
+
+## Seguridad
+
+- OpenCode conserva las credenciales; el plugin no escribe claves en archivos propios.
+- HTTP sin TLS no cifra el tráfico: la API key viaja en la petición. En redes no confiables debe usarse HTTPS o un proxy.
+- El servidor llama.cpp debe protegerse con `--api-key` si no está limitado a localhost.
+- No se deben incluir credenciales en `opencode.jsonc` ni en el repositorio.
 
 ## Licencia
 
