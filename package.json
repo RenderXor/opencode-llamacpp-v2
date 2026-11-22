@@ -1,9 +1,44 @@
 {
-  "name": "opencode-llamacpp-router-local",
-  "private": true,
+  "name": "opencode-llamacpp-v2",
   "version": "0.1.0",
+  "description": "Plugin llama.cpp router para OpenCode V2",
+  "author": "renderxor",
+  "license": "MIT",
   "type": "module",
-  "exports": { ".": "./index.js", "./rpc": "./rpc.js", "./tui": "./tui.js" },
-  "dependencies": { "@opencode/plugin": "2.3.2" },
-  "scripts": { "test": "node --test test/*.test.js" }
+  "exports": {
+    ".": "./index.js",
+    "./rpc": "./rpc.js",
+    "./tui": "./tui.js"
+  },
+  "files": [
+    "index.js",
+    "rpc.js",
+    "tui.js",
+    "lib/",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "llama.cpp",
+    "llamacpp",
+    "router"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+http://192.168.3.17:3000/renderxor/opencode-llamacpp-v2.git"
+  },
+  "homepage": "http://192.168.3.17:3000/renderxor/opencode-llamacpp-v2",
+  "bugs": {
+    "url": "http://192.168.3.17:3000/renderxor/opencode-llamacpp-v2/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.3.2"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
 }

@@ -19,7 +19,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
   try {
     const mod=await import(pathToFileURL(tmp).href);
     const plugin=mod.default;
-    assert.equal(plugin.id,'local.llamacpp-router');
+    assert.equal(plugin.id,'opencode-llamacpp-v2');
     const integration={refs:new Map(),methods:[],transforms:[]};
     const provider={last:null,cb:null,reloads:0};
     const rpcEvents=[];
@@ -69,7 +69,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
       },
       rpc:{
         register:async (definition,handlers)=>{
-          assert.equal(definition.id,'local.llamacpp-router');
+          assert.equal(definition.id,'opencode-llamacpp-v2');
           assert.deepEqual(handlers,{});
           return {
             events:{emit:async(name,data)=>{rpcEvents.push({name,data});}},

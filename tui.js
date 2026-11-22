@@ -4,7 +4,7 @@ import { LlamacppRouter } from './rpc.js';
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
 
 export default Plugin.define({
-  id: 'local.llamacpp-router.tui',
+  id: 'opencode-llamacpp-v2.tui',
   setup(context) {
     let unsubscribe = () => {};
     const currentDirectory = context.location?.directory ?? context.data?.location?.default?.().directory;
@@ -23,7 +23,7 @@ export default Plugin.define({
         });
       });
     } catch (error) {
-      console.warn(`[llamacpp-router] No se pudo suscribir a los avisos de la TUI: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[opencode-llamacpp-v2] No se pudo suscribir a los avisos de la TUI: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     return () => { if (typeof unsubscribe === 'function') unsubscribe(); };

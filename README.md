@@ -1,4 +1,6 @@
-# Plugin local llama.cpp Router para OpenCode V2 (prototipo 0.1.0)
+# opencode-llamacpp-v2
+
+Plugin llama.cpp router para OpenCode V2 (prototipo 0.1.0). Paquete npm: `opencode-llamacpp-v2`.
 
 **Estado:** prototipo para OpenCode **V2** (API 2.3.2). La lógica del inventario ha pasado pruebas automáticas y la interacción con la API de plugins se ha probado con un *host simulado*. **No se ha probado aún con una instancia real de OpenCode ni con tu llama.cpp**. 
 
@@ -22,18 +24,54 @@
 
 No analiza plantillas Jinja ni crea variantes de razonamiento. No verifica ejecución real de tool calling. Si no hay `--ctx-size` explícito ni datos de una instancia cargada, aplica el fallback configurable en lugar de calcularlo. No divide el contexto por `--parallel`. No es un plugin para llama-swap.
 
-## Instalación en Windows
+## Instalación desde npm
 
-1. Extrae el contenido de la carpeta incluida en el ZIP en:
+El paquete se publica como `opencode-llamacpp-v2`.
 
-   `C:\Users\anexu\.config\opencode\extensions\llamacpp-router`
+1. Instala el plugin:
+
+   ```powershell
+   opencode plugin add opencode-llamacpp-v2@latest
+   ```
+
+2. Edita la entrada creada en `opencode.jsonc` para añadir las opciones:
+
+   ```jsonc
+   {
+     "plugins": [
+       {
+         "package": "opencode-llamacpp-v2@latest",
+         "options": {
+           "maxOutputTokens": 32000,
+           "fallbackContext": 131072
+         }
+       }
+     ]
+   }
+   ```
+
+   **Quita** el proveedor `providers["llama.cpp"]` de la configuración, porque ahora lo crea el plugin. **Desactiva el descubrimiento de llama.cpp en `opencode-models-discovery`**; si solo lo usabas para llama.cpp, puedes quitar ese plugin. No elimines otros proveedores ajenos al router.
+
+3. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
+
+4. Introduce la dirección **`http://192.168.2.49:8080/v1`** y después la API key en el cuadro nativo. La URL puede introducirse con o sin `/v1`.
+
+5. Comprueba en el selector de modelos que aparecen los presets y que OpenCode muestra el contexto correcto. Ejecuta `/llamacpp-refresh` para forzar una nueva consulta tras editar presets.
+
+   Tras ejecutar `/llamacpp-refresh`, la TUI muestra un aviso emergente con el número de modelos actualizados y los omitidos. El resultado también queda en el log del servidor. El aviso requiere la parte TUI del plugin, que OpenCode carga automáticamente; en modo headless o servidor sin TUI no se muestra.
+
+## Instalación manual
+
+1. Copia el contenido del repositorio en:
+
+   `C:\Users\anexu\.config\opencode\extensions\opencode-llamacpp-v2`
 
    El directorio debe contener `index.js`, `lib/router.js`, `rpc.js`, `tui.js` y `package.json`.
 
 2. Instala la dependencia V2 en un terminal de PowerShell conectado a Internet:
 
    ```powershell
-   cd C:\Users\anexu\.config\opencode\extensions\llamacpp-router
+   cd C:\Users\anexu\.config\opencode\extensions\opencode-llamacpp-v2
    npm install --omit=dev
    ```
 
@@ -45,18 +83,17 @@ No analiza plantillas Jinja ni crea variantes de razonamiento. No verifica ejecu
    {
      "plugins": [
        {
-         "package": "./extensions/llamacpp-router",
+         "package": "./extensions/opencode-llamacpp-v2",
          "options": {
            "maxOutputTokens": 32000,
            "fallbackContext": 131072
          }
-       },
-       "@slkiser/opencode-quota@latest"
+       }
      ]
    }
    ```
 
-   **Quita** el proveedor `providers["llama.cpp"]` de la configuración, porque ahora lo crea el plugin. **Desactiva el descubrimiento de llama.cpp en `opencode-models-discovery`**; si solo lo usabas para llama.cpp, puedes quitar ese plugin para esta prueba. No elimines otros proveedores ajenos al router.
+   **Quita** el proveedor `providers["llama.cpp"]` de la configuración, porque ahora lo crea el plugin. **Desactiva el descubrimiento de llama.cpp en `opencode-models-discovery`**; si solo lo usabas para llama.cpp, puedes quitar ese plugin. No elimines otros proveedores ajenos al router.
 
 4. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
@@ -106,7 +143,7 @@ $r.data | Select-Object id, @{N="Ctx";E={$_.status.args -join ' '}} | Select-Obj
 
 Un modelo sin un `--ctx-size` válido ni un contexto efectivo de una instancia cargada se publica con el `fallbackContext` configurado. Si `fallbackContext` es `0`, se omite intencionadamente. Los modelos en descarga, incompletos o con la última carga fallida se omiten siempre. Se usa `memory.effective.n_ctx` únicamente cuando el modelo esté cargado y se devuelva ese dato.
 
-En caso de error de autenticación, fallo de conexión o error en el payload, el plugin registra un aviso `[llamacpp-router]` en el log. El prototipo no tiene todavía panel de estado propio ni mecanismos de autorización avanzada.
+En caso de error de autenticación, fallo de conexión o error en el payload, el plugin registra un aviso `[opencode-llamacpp-v2]` en el log. El prototipo no tiene todavía panel de estado propio ni mecanismos de autorización avanzada.
 
 ## Pruebas
 
@@ -135,3 +172,7 @@ Las pruebas cubren la extracción del contexto con `--fit` activo o ausente, el 
 - Evita dos plugins que modifiquen el mismo proveedor y catálogo de modelos simultáneamente.
 - El servidor llama.cpp puede rechazar o fallar al cargar un modelo aunque su preset declare `--ctx-size` fijo.
 - El aviso de `/llamacpp-refresh` depende de la parte TUI y de una conexión TUI activa. En modo headless o servidor sin TUI, el resultado solo queda en el log.
+
+## Licencia
+
+MIT © 2026 renderxor. Consulta `LICENSE`.

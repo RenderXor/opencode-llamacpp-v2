@@ -18,14 +18,14 @@ test('TUI registration contract shows toasts from the RPC event', async () => {
   try {
     const mod=await import(pathToFileURL(tmp).href);
     const plugin=mod.default;
-    assert.equal(plugin.id,'local.llamacpp-router.tui');
+    assert.equal(plugin.id,'opencode-llamacpp-v2.tui');
 
     const toasts=[];
     let unsubscribeCalled=false;
     let listener;
     const context={
       client:{rpc:definition=>{
-        assert.equal(definition.id,'local.llamacpp-router');
+        assert.equal(definition.id,'opencode-llamacpp-v2');
         return {events:{on:(name,cb)=>{
           assert.equal(name,'toast');
           listener=cb;

@@ -1,7 +1,7 @@
 import { Rpc } from '@opencode/plugin/rpc';
 
 export const LlamacppRouter = Rpc.define({
-  id: 'local.llamacpp-router',
+  id: 'opencode-llamacpp-v2',
   methods: {},
   events: {
     toast: {

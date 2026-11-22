@@ -64,7 +64,7 @@ function makeProvider(snapshot) {
 }
 
 export default Plugin.define({
-  id: 'local.llamacpp-router',
+  id: 'opencode-llamacpp-v2',
   async setup(ctx) {
     const options = pluginOptions(ctx.options);
     const state = { active: null, snapshot: null, signature: null };
@@ -101,7 +101,7 @@ export default Plugin.define({
       try {
         await rpc.events.emit('toast', payload);
       } catch (error) {
-        console.warn(`[llamacpp-router] No se pudo mostrar el aviso de la TUI: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[opencode-llamacpp-v2] No se pudo mostrar el aviso de la TUI: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
@@ -155,8 +155,8 @@ export default Plugin.define({
           integrationID: PROVIDER_ID, connection, status: undefined,
         });
       } catch { /* Not fatal for catalog updates. */ }
-      console.info(`[llamacpp-router] ${models.length} modelos registrados; ${skipped.length} omitidos`);
-      for (const message of skipped) console.warn(`[llamacpp-router] ${message}`);
+      console.info(`[opencode-llamacpp-v2] ${models.length} modelos registrados; ${skipped.length} omitidos`);
+      for (const message of skipped) console.warn(`[opencode-llamacpp-v2] ${message}`);
       return { status: 'ok', models: models.length, skipped: skipped.length };
     }
 
@@ -164,7 +164,7 @@ export default Plugin.define({
     function scheduleRefresh() {
       const task = queue.then(refresh);
       queue = task.catch(error => {
-        console.warn(`[llamacpp-router] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[opencode-llamacpp-v2] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
       });
       return task;
     }
@@ -219,7 +219,7 @@ export default Plugin.define({
         }
       } catch (error) {
         if (!controller.signal.aborted)
-          console.warn(`[llamacpp-router] Suscripción a eventos: ${String(error)}`);
+          console.warn(`[opencode-llamacpp-v2] Suscripción a eventos: ${String(error)}`);
       }
     })();
 
