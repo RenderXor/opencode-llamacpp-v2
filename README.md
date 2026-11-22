@@ -5,7 +5,6 @@ Plugin para OpenCode V2 que integra un servidor **llama.cpp en modo router** y p
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `0.1.0` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -61,11 +60,7 @@ Prototipo funcional. La lógica de descubrimiento, normalización y mapeo de mod
    }
    ```
 
-3. Elimina el proveedor estático `providers["llama.cpp"]` de la configuración: ahora lo crea el plugin.
-
-4. Desactiva el descubrimiento de llama.cpp en `opencode-models-discovery`. Si ese plugin solo se utilizaba para llama.cpp, puede retirarse.
-
-5. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
+3. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
 ## Instalación manual
 
@@ -102,9 +97,7 @@ Prototipo funcional. La lógica de descubrimiento, normalización y mapeo de mod
    }
    ```
 
-4. Elimina el proveedor estático `providers["llama.cpp"]` y desactiva el descubrimiento de llama.cpp en `opencode-models-discovery`.
-
-5. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
+4. Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
 ## Conexión
 
