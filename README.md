@@ -539,7 +539,6 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 ├── test/             # Pruebas unitarias y de contrato
 ├── scripts/
 │   └── e2e-router.mjs # Prueba manual contra un router llama.cpp real
-├── PENDIENTES.md     # Prioridad media y detalles menores
 ├── package.json
 ├── LICENSE
 └── README.md
@@ -569,10 +568,6 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 - HTTP sin TLS no cifra el tráfico: la API key viaja en la petición. En redes no confiables debe usarse HTTPS o un proxy.
 - El servidor llama.cpp debe protegerse con `--api-key` si no está limitado a localhost.
 - No se deben incluir credenciales en `opencode.jsonc` ni en el repositorio.
-
-## Pendientes
-
-El archivo de trabajo `PENDIENTES.md` (no incluido en el paquete npm) recoge las mejoras de prioridad media y los detalles menores: ciclo de vida de modelos, `/models/sse`, errores de carga, invalidación por build, multimodidad y otras mejoras opcionales.
 
 ## Licencia
 
