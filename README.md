@@ -211,6 +211,8 @@ Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`.
 | `fallbackContext` | `131072` | Contexto aplicado cuando el modelo no declara `--ctx-size` ni ofrece contexto efectivo. `0` desactiva el fallback y omite esos modelos. |
 | `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor mayor o igual que `30` activa consultas periódicas. |
 
+Si una opción no se declara en `opencode.jsonc`, se aplica su valor por defecto desde el código. Si se declara, su valor prevalece sobre el valor por defecto.
+
 Ejemplo:
 
 ```jsonc

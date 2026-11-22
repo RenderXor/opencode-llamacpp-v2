@@ -1,20 +1,9 @@
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
-import { normalizeBaseURL, routerModelsURL, parseRouterCatalog, DEFAULT_CONTEXT } from './lib/router.js';
+import { normalizeBaseURL, routerModelsURL, parseRouterCatalog } from './lib/router.js';
+import { pluginOptions } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
 const PROVIDER_ID = 'llama.cpp';
-const DEFAULT_OUTPUT = 32000;
-
-function pluginOptions(options) {
-  const opts = options ?? {};
-  const limit = Number.isSafeInteger(opts.maxOutputTokens) && opts.maxOutputTokens > 0
-    ? opts.maxOutputTokens : DEFAULT_OUTPUT;
-  const interval = Number.isSafeInteger(opts.refreshIntervalSeconds) && opts.refreshIntervalSeconds >= 30
-    ? opts.refreshIntervalSeconds * 1000 : 0;
-  const fallbackContext = Number.isSafeInteger(opts.fallbackContext) && opts.fallbackContext >= 0
-    ? opts.fallbackContext : DEFAULT_CONTEXT;
-  return { outputTokens: limit, fallbackContext, interval };
-}
 
 function connectionKey(connection) {
   if (!connection) return null;
