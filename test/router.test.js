@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBaseURL, routerModelsURL, flagValue, configuredContext, mapModel, parseRouterCatalog } from '../lib/router.js';
+import { normalizeBaseURL, routerModelsURL, serverPropsURL, parseServerProps, assertRouterRole, flagValue, configuredContext, mapModel, parseRouterCatalog } from '../lib/router.js';
 
 const fixture = (id, ctx, max=262144, additions={}) => ({
   id, created: 1795341231, status: {
@@ -18,6 +18,48 @@ test('/v1 base URL and reverse proxy prefix', () => {
   assert.equal(routerModelsURL(normalizeBaseURL('https://server/llama/v1')), 'https://server/llama/models');
   assert.throws(()=>normalizeBaseURL('ftp://host'),/http/);
   assert.throws(()=>normalizeBaseURL('http://user:secret@host'),/contraseña/);
+});
+
+test('el refresco manual pide al router que recargue sus fuentes', () => {
+  assert.equal(
+    routerModelsURL(normalizeBaseURL('https://server/llama/v1'), { reload: true }),
+    'https://server/llama/models?reload=1',
+  );
+});
+
+test('serverPropsURL quita /v1 y conserva el prefijo del proxy', () => {
+  assert.equal(serverPropsURL('https://host/llama/v1'), 'https://host/llama/props');
+});
+
+test('parseServerProps lee el rol, autoload y el máximo de instancias', () => {
+  assert.deepEqual(parseServerProps({
+    role: 'router',
+    models_autoload: false,
+    max_instances: 4,
+    build_info: 'b12631',
+  }), {
+    role: 'router',
+    autoload: false,
+    maxInstances: 4,
+    build: 'b12631',
+  });
+  assert.deepEqual(parseServerProps({ build_info: 'b12631' }), {
+    role: undefined,
+    autoload: undefined,
+    maxInstances: undefined,
+    build: 'b12631',
+  });
+  assert.equal(parseServerProps({}), null);
+  assert.equal(parseServerProps(null), null);
+});
+
+test('assertRouterRole rechaza un servidor que no está en modo router', () => {
+  assert.doesNotThrow(() => assertRouterRole({ role: 'router' }));
+  assert.doesNotThrow(() => assertRouterRole({ autoload: true }));
+  assert.doesNotThrow(() => assertRouterRole({ maxInstances: 1 }));
+  assert.doesNotThrow(() => assertRouterRole(null));
+  assert.throws(() => assertRouterRole({ role: 'instance' }), /router/);
+  assert.throws(() => assertRouterRole({ build: 'b12631' }), /router/);
 });
 
 test('reads the fixed context, not the advertised training context', () => {
@@ -55,15 +97,40 @@ test('accepts an explicit context regardless of --fit', () => {
 test('uses the default fallback context when none is defined', () => {
   const model=fixture('no-context',131072);
   model.status.args=['llama-server','--fit','on'];
+  model.context_length=undefined;
   assert.equal(configuredContext(model).context,null);
   const result=mapModel(model);
   assert.equal(result.context,131072);
   assert.equal(result.contextSource,'fallback');
 });
 
+test('usa el contexto entrenado cuando no hay contexto configurado', () => {
+  const model=fixture('trained',0,32768);
+  model.status.args=['llama-server'];
+  const result=mapModel(model,{fallbackContext:131072});
+  assert.equal(result.context,32768);
+  assert.equal(result.contextSource,'trained-context');
+});
+
+test('no divide el contexto entrenado por slots porque ya es por slot', () => {
+  const model=fixture('trained-parallel',0,32768);
+  model.status.args=['llama-server','--parallel','4'];
+  assert.equal(mapModel(model).context,32768);
+});
+
+test('usa memory.max.n_ctx medido y lo divide por slots si el KV no es unificado', () => {
+  const model=fixture('measured',0,32768);
+  model.status.args=['llama-server','--parallel','4'];
+  model.memory={max:{n_ctx:65536}};
+  const result=mapModel(model,{fallbackContext:131072});
+  assert.equal(result.context,16384);
+  assert.equal(result.contextSource,'memory-max');
+});
+
 test('fallback context is configurable and zero disables it', () => {
   const model=fixture('no-context',131072);
   model.status.args=['llama-server'];
+  model.context_length=undefined;
   assert.equal(mapModel(model,{fallbackContext:32768}).context,32768);
   assert.equal(mapModel(model,{fallbackContext:0}).error,'no-context: No hay --ctx-size válido');
 });
@@ -111,6 +178,7 @@ test('reads parallel and kv-unified from the preset', () => {
 test('divides fallback context by parallel slots', () => {
   const model=fixture('fallback-parallel',131072);
   model.status.args=['llama-server','--parallel','4'];
+  model.context_length=undefined;
   assert.equal(mapModel(model,{fallbackContext:65536}).context,16384);
 });
 
@@ -122,6 +190,28 @@ test('uses meta context for sleeping models without dividing it again', () => {
   const result=mapModel(model);
   assert.equal(result.context,65536);
   assert.equal(result.contextSource,'loaded-meta');
+});
+
+test('prefiere n_ctx y total_slots de /props para modelos residentes', () => {
+  const model=fixture('loaded-props',131072);
+  model.status.value='loaded';
+  model.status.args=['llama-server','--parallel','2'];
+  model.memory={effective:{n_ctx:131072}};
+  const result=mapModel(model,{
+    props:{ 'loaded-props':{ nCtx:40960, slots:2 } },
+  });
+  assert.equal(result.context,40960);
+  assert.equal(result.contextSource,'loaded-props');
+});
+
+test('las modalidades de /props corrigen a las de architecture', () => {
+  const model=fixture('vision',131072,262144,{
+    architecture:{input_modalities:['text','image'],output_modalities:['text']},
+  });
+  const result=mapModel(model,{
+    props:{ vision:{ modalities:{ image:false, video:true, audio:false } } },
+  });
+  assert.deepEqual(result.capabilities.input,['text','video']);
 });
 
 test('publica variantes de razonamiento desde los caps descubiertos', () => {
@@ -173,9 +263,11 @@ test('modalities and tool capability', () => {
   assert.equal(result.capabilities.tools,true);
 });
 
-test('always advertises tools for llama.cpp models',()=>{
+test('advertises tools only when the template supports them',()=>{
   assert.equal(mapModel(fixture('some',131072)).capabilities.tools,true);
-  assert.equal(mapModel(fixture('other',49152)).capabilities.tools,true);
+  assert.equal(mapModel(fixture('other',49152),{
+    caps:{ other:{ supports:false, levels:[], rejected:[], tools:false } },
+  }).capabilities.tools,false);
 });
 
 test('output cap can be configured, never exceeds context or explicit n-predict',()=>{
@@ -191,15 +283,23 @@ test('rejects invalid catalog and can still skip models without context',()=>{
   const good=fixture('good',131072);
   const bad=fixture('bad',131072);
   bad.status.args=['llama-server'];
+  bad.context_length=undefined;
   const result=parseRouterCatalog({data:[bad,good]},{fallbackContext:0});
   assert.equal(result.models.length,1);
   assert.equal(result.skipped.length,1);
   assert.equal(result.models[0].id,'good');
 });
 
+test('rechaza un catálogo que no incluye estado por modelo', () => {
+  assert.throws(() => parseRouterCatalog({
+    data: [{ id: 'single-model', architecture: { input_modalities: ['text'], output_modalities: ['text'] } }],
+  }), /router/);
+});
+
 test('keeps models without context by using the fallback',()=>{
   const bad=fixture('bad',131072);
   bad.status.args=['llama-server'];
+  bad.context_length=undefined;
   const result=parseRouterCatalog({data:[bad]});
   assert.equal(result.models.length,1);
   assert.equal(result.skipped.length,0);

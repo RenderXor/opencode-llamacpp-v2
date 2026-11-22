@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeLevels,
   parseCaps,
+  parseProps,
   isResident,
   variantsFor,
   presetFingerprint,
@@ -35,6 +36,7 @@ test('parseCaps extrae niveles, rechazados y build', () => {
     levels: ['none', 'low', 'high'],
     rejected: ['bad'],
     thinking: false,
+    tools: true,
     build: 'b12631',
   });
 });
@@ -60,6 +62,7 @@ test('parseCaps distingue un modelo sin effort de uno desconocido', () => {
     levels: [],
     rejected: [],
     thinking: false,
+    tools: true,
     build: undefined,
   });
 });
@@ -74,8 +77,48 @@ test('parseCaps detecta enable_thinking cuando no hay niveles de esfuerzo', () =
     levels: [],
     rejected: [],
     thinking: true,
+    tools: true,
     build: undefined,
   });
+});
+
+test('parseCaps detecta una plantilla sin herramientas', () => {
+  assert.equal(parseCaps({ chat_template_caps: { supports_tools: false } }).tools, false);
+  assert.equal(parseCaps({ chat_template_caps: { supports_tool_calls: false } }).tools, false);
+  assert.equal(parseCaps({ chat_template_caps: { supports_tools: true } }).tools, true);
+});
+
+test('parseProps lee el contexto por slot, los slots y las modalidades', () => {
+  assert.deepEqual(parseProps({
+    default_generation_settings: { n_ctx: 65536 },
+    total_slots: 4,
+    modalities: { vision: true, audio: false, video: true },
+    build_info: 'b12631',
+    chat_template_caps: { supports_tools: false },
+  }), {
+    caps: {
+      supports: false,
+      levels: [],
+      rejected: [],
+      thinking: false,
+      tools: false,
+      build: 'b12631',
+    },
+    nCtx: 65536,
+    slots: 4,
+    modalities: { image: true, audio: false, video: true },
+    build: 'b12631',
+  });
+});
+
+test('parseProps usa meta.n_ctx si no hay default_generation_settings', () => {
+  assert.equal(parseProps({ meta: { n_ctx: 32768 } }).nCtx, 32768);
+});
+
+test('parseProps devuelve null cuando no hay datos útiles', () => {
+  assert.equal(parseProps(null), null);
+  assert.equal(parseProps({}), null);
+  assert.equal(parseProps({ default_generation_settings: {} }), null);
 });
 
 test('variantsFor publica niveles con presupuesto cuando solo hay enable_thinking', () => {
@@ -294,7 +337,7 @@ test('decodeCache descarta documentos y entradas inválidas', () => {
   }), {
     version: 1,
     entries: {
-      valid: { fingerprint: 'abc', supports: false, levels: ['low'], rejected: [], thinking: false, capturedAt: 10 },
+      valid: { fingerprint: 'abc', supports: false, levels: ['low'], rejected: [], thinking: false, tools: true, capturedAt: 10 },
     },
   });
   const thinking = decodeCache({
@@ -302,4 +345,9 @@ test('decodeCache descarta documentos y entradas inválidas', () => {
     entries: { valid: { fingerprint: 'abc', thinking: true, capturedAt: 10 } },
   });
   assert.equal(thinking.entries.valid.thinking, true);
+  const noTools = decodeCache({
+    version: 1,
+    entries: { valid: { fingerprint: 'abc', tools: false, capturedAt: 10 } },
+  });
+  assert.equal(noTools.entries.valid.tools, false);
 });

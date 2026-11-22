@@ -32,6 +32,8 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     storage.get=async key=>storage.data.get(key);
     storage.set=async (key,value)=>{storage.sets++;storage.data.set(key,value);};
     let propsCalls=0;
+    let serverPropsCalls=0;
+    let reloadCalls=0;
     const connection={type:'credential',id:'cred-test'};
     const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://127.0.0.1:8080/v1'}};
     const payload={data:[{
@@ -42,6 +44,16 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
       architecture:{input_modalities:['text'],output_modalities:['text']},
     }]};
     globalThis.fetch=async (url,req)=>{
+      if(url==='http://127.0.0.1:8080/props'){
+        serverPropsCalls++;
+        assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
+        return {ok:true,json:async()=>({
+          role:'router',
+          models_autoload:true,
+          max_instances:4,
+          build_info:'b12631',
+        })};
+      }
       if(url.endsWith('/props?model=inkling-2-mini&autoload=false')){
         propsCalls++;
         assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
@@ -51,10 +63,13 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
             supports_reasoning_effort:true,
             reasoning_effort_levels:['none','low','high'],
             reasoning_effort_rejected:[],
+            supports_tools:false,
+            supports_tool_calls:false,
           },
         })};
       }
-      assert.equal(url,'http://127.0.0.1:8080/models');
+      assert.ok(url.startsWith('http://127.0.0.1:8080/models'),url);
+      if(url.includes('reload=1')) reloadCalls++;
       assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
       // The real router reports the request time here; it must not affect the catalog.
       payload.data[0].created=Math.floor(Date.now()/1000);
@@ -130,6 +145,8 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(provider.last.models[0].time.released,0);
     assert.deepEqual(provider.last.models[0].variants,[]);
     assert.equal(propsCalls,0,'un modelo no residente no se consulta con /props');
+    assert.equal(serverPropsCalls,1,'el rol del router se comprueba una vez por conexión');
+    assert.equal(reloadCalls,0,'el arranque no fuerza una recarga de fuentes');
     assert.equal(provider.last.models[1].limit.context,65536);
     assert.equal(provider.last.models[1].capabilities.tools,true);
 
@@ -148,9 +165,11 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
       {id:'low',settings:{reasoningEffort:'low'}},
       {id:'high',settings:{reasoningEffort:'high'}},
     ]);
+    assert.equal(provider.last.models[0].capabilities.tools,false,'la plantilla no admite herramientas');
     const cache=storage.data.get('reasoning-cache-v1');
     assert.equal(cache.version,1);
     assert.deepEqual(cache.entries['http://127.0.0.1:8080/v1|inkling-2-mini'].levels,['none','low','high']);
+    assert.equal(cache.entries['http://127.0.0.1:8080/v1|inkling-2-mini'].tools,false);
 
     // A second first-token in the same process must not repeat /props.
     pushEvent({type:'session.step.first-token',data:{sessionID:'s1'}});
@@ -162,6 +181,8 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await commands[0].execute();
     assert.equal(provider.reloads,reloadsAfterSetup,'unchanged catalog must not reload');
     assert.equal(propsCalls,2,'loaded models are re-checked on refresh');
+    assert.equal(serverPropsCalls,1,'las props del router se reutilizan durante la sesión');
+    assert.equal(reloadCalls,1,'el comando manual recarga las fuentes del router');
     assert.equal(storage.sets,1,'unchanged capabilities must not rewrite the cache');
     assert.equal(rpcEvents.length,1);
     assert.equal(rpcEvents[0].name,'toast');
@@ -173,6 +194,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await commands[0].execute();
     assert.equal(provider.reloads,reloadsAfterSetup+1);
     assert.equal(provider.last.info.settings.apiKey,'rotated-secret');
+    assert.equal(reloadCalls,2);
     assert.equal(rpcEvents.length,2);
     assert.equal(rpcEvents[1].data.variant,'success');
 

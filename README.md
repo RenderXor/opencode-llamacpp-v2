@@ -19,19 +19,25 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 
 - Añade la integración `llama.cpp` a `/connect`.
 - Solicita la URL del servidor y la API key.
+- Valida que el servidor esté en modo router y lee `models_autoload` y `max_instances` de `GET /props`.
 - Descubre los modelos con `GET /models`, sin cargarlos.
 - Obtiene el contexto configurado desde `--ctx-size`, `-c` o `-ctx`, o desde `status.preset`.
 - Acepta contexto explícito aunque `--fit` esté activo.
-- Usa `memory.effective.n_ctx` o `meta.n_ctx` para instancias cargadas.
-- Aplica un contexto de fallback configurable cuando no hay contexto explícito ni efectivo.
+- Usa `n_ctx` por slot y `total_slots` de `GET /props` para instancias residentes.
+- Usa `memory.effective.n_ctx` o `meta.n_ctx` cuando `/props` no está disponible.
+- Usa `memory.max.n_ctx` medido por el router cuando `--models-memory-margin` está activo.
+- Usa `context_length` del GGUF cuando no hay contexto explícito ni efectivo.
+- Aplica un contexto de fallback configurable solo cuando el servidor no declara contexto ni `context_length`.
 - Traslada modalidades de entrada y salida, nombre y contexto al catálogo de OpenCode.
-- Anuncia `capabilities.tools: true` para todos los modelos.
+- Corrige las modalidades con `modalities` de `GET /props` para instancias residentes.
+- Anuncia `capabilities.tools` según `supports_tools` y `supports_tool_calls` de la plantilla.
 - Publica un límite de salida configurable, ajustado al contexto y a `--n-predict`.
 - Descubre los niveles de razonamiento de las instancias cargadas o dormidas con `GET /props`.
 - Publica esos niveles como `variants` de OpenCode para el selector de thinking effort.
-- Cachea los niveles por conexión y modelo en el almacenamiento persistente del plugin.
+- Cachea niveles y capacidades, incluido el soporte de herramientas, por conexión y modelo.
 - Refresca el catálogo al seleccionar un modelo y al recibir el primer token de una respuesta.
 - Actualiza el catálogo al arrancar, al conectar o cambiar de cuenta y con `/llamacpp-refresh`.
+- Recarga las fuentes del router con `GET /models?reload=1` al ejecutar `/llamacpp-refresh`.
 - Mantiene el último inventario válido de la misma conexión ante fallos temporales.
 - Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
@@ -204,7 +210,7 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 
 - El selector de modelos muestra los modelos publicados por el router.
 - Cada modelo conserva el contexto configurado o el contexto efectivo de la instancia.
-- `/llamacpp-refresh` vuelve a consultar `/models` y actualiza el catálogo.
+- `/llamacpp-refresh` consulta `/models?reload=1`, recarga las fuentes del router y actualiza el catálogo.
 - Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
 - Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
 
@@ -302,7 +308,7 @@ Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`. Tod
 | Campo | Predeterminado | Descripción |
 | --- | --- | --- |
 | `maxOutputTokens` | `32000` | Tope de salida solicitado por OpenCode. Se ajusta al contexto y a un `--n-predict` positivo. No es una capacidad máxima detectada del GGUF. |
-| `fallbackContext` | `131072` | Contexto aplicado cuando el modelo no declara `--ctx-size` ni ofrece contexto efectivo. `0` desactiva el fallback y omite esos modelos. |
+| `fallbackContext` | `131072` | Contexto aplicado solo cuando el modelo no declara `--ctx-size`, no ofrece contexto efectivo ni declara `context_length`. `0` desactiva el fallback. |
 | `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor mayor o igual que `30` activa consultas periódicas. |
 | `reasoning` | ver abajo | Descubrimiento, caché y variants de razonamiento. |
 
@@ -310,8 +316,8 @@ Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`. Tod
 
 | Campo | Predeterminado | Descripción |
 | --- | --- | --- |
-| `enabled` | `true` | Activa el descubrimiento y la publicación de variants. `false` lo desactiva por completo. |
-| `cache` | `true` | Guarda los niveles en el almacenamiento persistente del plugin para reutilizarlos tras un reinicio. |
+| `enabled` | `true` | Activa la publicación de variants de razonamiento. `false` desactiva los variants, pero el plugin sigue leyendo `/props` para herramientas y contexto. |
+| `cache` | `true` | Guarda niveles y capacidades, incluido el soporte de herramientas, en el almacenamiento persistente del plugin para reutilizarlos tras un reinicio. |
 | `levels` | `[]` | Niveles de reserva para modelos sin capacidades conocidas. |
 | `models` | `{}` | Niveles de reserva por ID de modelo; tienen prioridad sobre `levels`. |
 | `budgets` | `{}` | Presupuesto de tokens por nivel. Se envía como `reasoning_budget_tokens`. |
@@ -360,26 +366,30 @@ Ejemplo con todas las opciones:
 }
 ```
 
-`fallbackContext` es una suposición configurable. Si algún modelo tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
+`fallbackContext` solo se usa cuando el servidor no declara `context_length`. Si algún modelo aún tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
 
 ## Descubrimiento de modelos
 
 Para cada entrada de `GET /models`, el plugin aplica estas reglas:
 
 - **Contexto explícito**: `--ctx-size`, `-c` o `-ctx` en `status.args`, o `ctx-size` en `status.preset`.
-- **Contexto efectivo**: `memory.effective.n_ctx` o `meta.n_ctx` si la instancia está cargada.
-- **Fallback**: `fallbackContext` cuando no existe contexto explícito ni efectivo.
-- **Modalidades**: `architecture.input_modalities` y `architecture.output_modalities`.
+- **Contexto de `/props`**: `default_generation_settings.n_ctx` de la instancia residente; ya es contexto por slot.
+- **Contexto efectivo**: `memory.effective.n_ctx` o `meta.n_ctx` si `/props` no responde.
+- **Contexto medido**: `memory.max.n_ctx` cuando el router ha medido el modelo con `--models-memory-margin`; es contexto total.
+- **Contexto entrenado**: `context_length` del GGUF cuando no hay contexto explícito, efectivo, medido ni de `/props`. Es el valor que usa llama.cpp cuando `--ctx-size` vale `0` o no se indica.
+- **Fallback**: `fallbackContext` solo si ninguna de las fuentes anteriores existe.
+- **Slots**: `total_slots` de `/props` para instancias residentes; en su defecto, `--parallel`/`-np` o `parallel` del preset.
+- **Modalidades**: `architecture.input_modalities` y `architecture.output_modalities`, corregidas con `modalities` de `/props` (`vision`, `audio`, `video`). El router solo ve `video` en instancias cargadas; un modelo no residente puede no anunciarlo hasta que se cargue.
 - **Salida**: solo se publican modelos con salida de texto.
 - **Estado**: se omiten modelos en descarga, incompletos o con la última carga fallida.
-- **Herramientas**: todos los modelos publicados anuncian `capabilities.tools: true`.
+- **Herramientas**: `capabilities.tools` es `false` si `chat_template_caps.supports_tools` o `supports_tool_calls` es `false`. Si no hay datos, se anuncia `true`.
 - **Razonamiento**: si la instancia está cargada o dormida, se leen sus niveles de `chat_template_caps`; si no, se usa la caché del plugin.
 - **Variants**: cada nivel se publica como un variant con `settings.reasoningEffort`.
 - **Presupuesto**: si no hay niveles pero la plantilla usa `enable_thinking`, se publican `none/low/medium/high/max` con presupuestos 512/2048/8192.
 - **Presupuestos**: si el nivel tiene presupuesto, el variant añade `body.reasoning_budget_tokens`.
 - **Fecha**: se ignora `created`, porque en el router representa la hora de la petición, no la fecha de publicación del modelo.
 
-El contexto publicado es el configurado o el efectivo de la instancia. Cuando `--parallel` es mayor que 1 y el KV no es unificado, el contexto total se divide entre slots. `meta.n_ctx` se interpreta como contexto por slot y no se divide de nuevo.
+El contexto explícito, el efectivo total, el medido y el fallback se dividen entre slots cuando `--parallel` es mayor que 1 y el KV no es unificado. Los contextos por slot (`/props`, `meta.n_ctx`, `context_length`) no se dividen. `context_length` es una cota del GGUF: si `--fit` reduce el contexto al cargar, `/props` publica el valor real en el siguiente refresco.
 
 ## Aviso en la TUI
 
@@ -401,7 +411,15 @@ Debe devolver:
 "router"
 ```
 
+El plugin consulta este endpoint al conectar y rechaza un servidor que no esté en modo router. Además exige que cada entrada de `/models` incluya `status`. En un `llama-server` de un solo modelo no existe `role`, `/models` no describe estados y el plugin lo rechaza con un error explícito.
+
 ### Comprobar el catálogo
+
+Añade `?reload=1` si acabas de copiar modelos nuevos a `--models-dir` o de cambiar los presets:
+
+```bash
+curl -s "http://127.0.0.1:8080/models?reload=1" | jq '.data[].id'
+```
 
 Windows:
 
@@ -452,9 +470,11 @@ Si `supports_reasoning_effort` es `false` o la lista está vacía, la plantilla 
 | Síntoma | Comprobación |
 | --- | --- |
 | `llama.cpp` no aparece en `/connect` | Verifica que el plugin esté cargado con `opencode plugin list` y que OpenCode se haya reiniciado. |
-| No aparecen modelos | Comprueba que `/models` devuelva `data` y que los modelos tengan contexto explícito o cargado. |
+| No aparecen modelos | Comprueba `GET /props` (`role: "router"`), que `/models` devuelva `data` con `status` por modelo y que los modelos declaren `context_length` o contexto configurado. |
+| Error HTTP 404 en `/models` | El servidor no está en modo router; arranca `llama-server` con `--models-dir` o `--models-preset`. |
 | Error de autenticación | Revisa la API key y el flag `--api-key` del servidor. |
-| Contexto incorrecto | Revisa `--ctx-size`, `--parallel`, `--kv-unified` y `fallbackContext`. |
+| Contexto incorrecto | Revisa `--ctx-size`, `--parallel`, `--kv-unified`, `context_length` y `fallbackContext`. |
+| El modo agente no usa herramientas | Comprueba `chat_template_caps.supports_tools` y `supports_tool_calls` en `/props`; si son `false`, el plugin publica el modelo sin herramientas. |
 | No se muestra el aviso de `/llamacpp-refresh` | El aviso requiere la parte TUI y una conexión TUI activa. En headless solo queda el log. |
 | No aparece el selector de variantes | Carga el modelo y ejecuta `/llamacpp-refresh`; comprueba `chat_template_caps` en `/props`. La plantilla puede no ofrecer niveles de esfuerzo. |
 
@@ -471,13 +491,15 @@ npm test
 Las pruebas cubren:
 
 - extracción de contexto con `--fit` activo o ausente;
+- contexto entrenado (`context_length`), contexto medido (`memory.max.n_ctx`) y contexto por slot de `/props`;
 - contexto de fallback configurable;
 - resolución de opciones por defecto y overrides;
 - modelos no disponibles;
 - variantes de argumentos;
 - límites de salida;
-- modalidades;
-- anuncio de herramientas;
+- modalidades, incluidas las correcciones de `/props`;
+- detección de herramientas según `supports_tools` y `supports_tool_calls`;
+- validación del rol de router, catálogo con `status` por modelo y recarga de fuentes con `?reload=1`;
 - niveles de razonamiento, presupuestos de pensamiento y huellas de plantilla;
 - caché persistente para modelos no residentes;
 - refresco al recibir el primer token de una respuesta;
@@ -485,6 +507,23 @@ Las pruebas cubren:
 - contrato de registro con un host OpenCode simulado.
 
 No sustituyen una validación extremo a extremo en una instalación real de OpenCode.
+
+### Prueba E2E contra un router real
+
+Desde una copia del repositorio y con un router levantado:
+
+```bash
+LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs
+LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs --reload
+LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs --chat qwen3.5-4b-mtp
+```
+
+- Sin flags: valida `/props`, el rol de router, `/models` y el mapeo de contexto, modalidades, herramientas y variants.
+- `--reload`: prueba `/models?reload=1`.
+- `--chat <modelo>`: envía una petición real con una herramienta y exige que el modelo devuelva `tool_calls`.
+- `LLAMA_API_KEY` añade `Authorization: Bearer` si el router usa `--api-key`.
+
+El script importa los mismos helpers que el plugin y no necesita OpenCode. No sustituye una sesión completa de OpenCode con `/connect` y selección de modelo.
 
 ## Estructura del proyecto
 
@@ -498,6 +537,9 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 ├── rpc.js            # Contrato RPC para avisos de la TUI
 ├── tui.js            # Parte TUI: suscripción y toasts
 ├── test/             # Pruebas unitarias y de contrato
+├── scripts/
+│   └── e2e-router.mjs # Prueba manual contra un router llama.cpp real
+├── PENDIENTES.md     # Prioridad media y detalles menores
 ├── package.json
 ├── LICENSE
 └── README.md
@@ -511,9 +553,11 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 - El primer mensaje tras seleccionar un modelo usa el esfuerzo por defecto del servidor; los variants aparecen después de que el modelo se cargue.
 - Un nivel declarado a mano que la plantilla no acepte produce HTTP 500.
 - Si el GGUF o la plantilla cambian en la misma ruta, la caché puede quedar obsoleta hasta la siguiente carga. Usa `/llamacpp-refresh` para revalidarla.
-- No verifica la ejecución real de tool calling.
-- El contexto por slot depende de que `--parallel` y `--kv-unified` estén presentes en `status.args` o en el preset.
+- Detecta si la plantilla declara soporte de herramientas, pero no verifica la ejecución real de tool calling.
+- En modelos no residentes, la división por slots de un contexto total depende de que `--parallel` y `--kv-unified` estén presentes en `status.args` o en el preset; en residentes se usa `total_slots` y `n_ctx` de `/props`.
+- `context_length` es el contexto entrenado del GGUF. Puede ser mayor que el que `--fit` permite; al cargar el modelo, `/props` publica el contexto real en el siguiente refresco.
 - No es un plugin para llama-swap.
+- No es compatible con un `llama-server` de un solo modelo: requiere el modo router y un catálogo con `status` por modelo.
 - Los cambios de API de OpenCode V2 pueden requerir una actualización del plugin.
 - Debe evitarse ejecutar dos plugins que modifiquen el mismo proveedor y catálogo de modelos.
 - El plugin publica el proveedor con ID `llama.cpp`. Si ya existe otro proveedor con ese ID, el usuario debe retirarlo o renombrarlo para evitar colisiones; el plugin no resuelve ese conflicto.
@@ -525,6 +569,10 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 - HTTP sin TLS no cifra el tráfico: la API key viaja en la petición. En redes no confiables debe usarse HTTPS o un proxy.
 - El servidor llama.cpp debe protegerse con `--api-key` si no está limitado a localhost.
 - No se deben incluir credenciales en `opencode.jsonc` ni en el repositorio.
+
+## Pendientes
+
+Las mejoras de prioridad media y los detalles menores están en [`PENDIENTES.md`](./PENDIENTES.md): ciclo de vida de modelos, `/models/sse`, errores de carga, invalidación por build, multimodidad y otras mejoras opcionales.
 
 ## Licencia
 

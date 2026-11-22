@@ -15,7 +15,8 @@
     "rpc.js",
     "tui.js",
     "lib/",
-    "README.md"
+    "README.md",
+    "PENDIENTES.md"
   ],
   "keywords": [
     "opencode",

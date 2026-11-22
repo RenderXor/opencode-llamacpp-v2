@@ -40,8 +40,13 @@ test('un modelo no cargado reutiliza los niveles guardados en caché', async () 
       set: async () => {},
     };
     let propsCalls = 0;
+    let serverPropsCalls = 0;
     globalThis.fetch = async url => {
-      if (url.includes('/props')) {
+      if (url === 'http://127.0.0.1:8080/props') {
+        serverPropsCalls++;
+        return { ok: true, json: async () => ({ role: 'router', models_autoload: true }) };
+      }
+      if (url.includes('/props?model=')) {
         propsCalls++;
         return { ok: false, status: 400, json: async () => ({}) };
       }
@@ -99,6 +104,7 @@ test('un modelo no cargado reutiliza los niveles guardados en caché', async () 
       { id: 'high', settings: { reasoningEffort: 'high' } },
     ]);
     assert.equal(propsCalls, 0, 'un modelo dormido no debe consultarse con /props');
+    assert.equal(serverPropsCalls, 1, 'el rol del router se comprueba al arrancar');
     await cleanup();
   } finally {
     globalThis.fetch = originalFetch;

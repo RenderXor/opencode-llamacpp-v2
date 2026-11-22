@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
-import { normalizeBaseURL, routerModelsURL, parseRouterCatalog } from './lib/router.js';
-import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseCaps, presetFingerprint, propsURL, decodeCache, pruneCache } from './lib/reasoning.js';
+import { normalizeBaseURL, routerModelsURL, serverPropsURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
+import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache } from './lib/reasoning.js';
 import { pluginOptions } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
@@ -12,7 +12,7 @@ function connectionKey(connection) {
   return connection.type === 'credential' ? `credential:${connection.id}` : `env:${connection.name}`;
 }
 
-async function fetchCaps(baseURL, apiKey, modelId) {
+async function fetchProps(baseURL, apiKey, modelId) {
   const response = await fetch(propsURL(baseURL, modelId), {
     method: 'GET',
     redirect: 'error',
@@ -20,37 +20,54 @@ async function fetchCaps(baseURL, apiKey, modelId) {
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) return null;
-  return parseCaps(await response.json());
+  return parseProps(await response.json());
+}
+
+async function fetchServerProps(baseURL, apiKey) {
+  const response = await fetch(serverPropsURL(baseURL), {
+    method: 'GET',
+    redirect: 'error',
+    headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) return null;
+  return parseServerProps(await response.json());
 }
 
 /**
- * Reads capabilities from resident instances only. `autoload=false` prevents the
- * router from loading a model just to discover its reasoning levels.
+ * Reads capabilities and per-slot context from resident instances only.
+ * `autoload=false` prevents the router from loading a model just to inspect it.
+ * This runs even when reasoning variants are disabled: tools and context are
+ * model capabilities, not reasoning features.
  */
-async function enrichCaps(payload, baseURL, apiKey, cache, options) {
-  if (!options.reasoning.enabled) return { caps: {}, entries: cache.entries, captured: [] };
+async function enrichCatalog(payload, baseURL, apiKey, cache) {
   const entries = { ...cache.entries };
   const models = Array.isArray(payload?.data) ? payload.data : [];
   const resident = models.filter(raw => isResident(raw) && typeof raw.id === 'string');
   const captured = [];
+  const props = {};
   await Promise.all(resident.map(async raw => {
     try {
-      const fresh = await fetchCaps(baseURL, apiKey, raw.id);
+      const fresh = await fetchProps(baseURL, apiKey, raw.id);
       if (!fresh) return;
-      const key = cacheKey(baseURL, raw.id);
-      const fingerprint = presetFingerprint(raw);
-      const previous = entries[key];
-      const unchanged = previous
-        && previous.fingerprint === fingerprint
-        && previous.supports === fresh.supports
-        && previous.build === fresh.build
-        && JSON.stringify(previous.levels) === JSON.stringify(fresh.levels)
-        && JSON.stringify(previous.rejected) === JSON.stringify(fresh.rejected);
-      entries[key] = {
-        ...fresh,
-        fingerprint,
-        capturedAt: unchanged ? previous.capturedAt : Date.now(),
-      };
+      props[raw.id] = { nCtx: fresh.nCtx, slots: fresh.slots, modalities: fresh.modalities };
+      if (fresh.caps) {
+        const key = cacheKey(baseURL, raw.id);
+        const fingerprint = presetFingerprint(raw);
+        const previous = entries[key];
+        const unchanged = previous
+          && previous.fingerprint === fingerprint
+          && previous.supports === fresh.caps.supports
+          && previous.tools === fresh.caps.tools
+          && previous.build === fresh.caps.build
+          && JSON.stringify(previous.levels) === JSON.stringify(fresh.caps.levels)
+          && JSON.stringify(previous.rejected) === JSON.stringify(fresh.caps.rejected);
+        entries[key] = {
+          ...fresh.caps,
+          fingerprint,
+          capturedAt: unchanged ? previous.capturedAt : Date.now(),
+        };
+      }
       captured.push(raw.id);
     } catch { /* Capability discovery is optional and must not break the catalog. */ }
   }));
@@ -60,25 +77,26 @@ async function enrichCaps(payload, baseURL, apiKey, cache, options) {
     const entry = cachedCaps(raw, baseURL, entries);
     if (entry) caps[raw.id] = entry;
   }
-  return { caps, entries, captured };
+  return { caps, entries, captured, props };
 }
 
-async function fetchCatalog(baseURL, apiKey, options, cache) {
+async function fetchCatalog(baseURL, apiKey, options, cache, { reload = false } = {}) {
   const signal = AbortSignal.timeout(15000);
-  const response = await fetch(routerModelsURL(baseURL), {
+  const response = await fetch(routerModelsURL(baseURL, { reload }), {
     method: 'GET',
     redirect: 'error',
     headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     signal,
   });
   if (!response.ok) {
-    const error = new Error(`GET /models: HTTP ${response.status}`);
+    const hint = response.status === 404 ? '; el servidor no parece estar en modo router' : '';
+    const error = new Error(`GET /models: HTTP ${response.status}${hint}`);
     error.status = response.status;
     throw error;
   }
   const payload = await response.json();
-  const { caps, entries, captured } = await enrichCaps(payload, baseURL, apiKey, cache, options);
-  const catalog = parseRouterCatalog(payload, { ...options, caps });
+  const { caps, entries, captured, props } = await enrichCatalog(payload, baseURL, apiKey, cache);
+  const catalog = parseRouterCatalog(payload, { ...options, caps, props });
   return { ...catalog, cache: { version: CACHE_VERSION, entries }, captured };
 }
 
@@ -121,6 +139,7 @@ export default Plugin.define({
       active: null,
       snapshot: null,
       signature: null,
+      server: null,
       cache: decodeCache(undefined),
       cacheSignature: '',
       captured: new Set(),
@@ -185,7 +204,7 @@ export default Plugin.define({
       }
     }
 
-    async function refresh() {
+    async function refresh({ reload = false } = {}) {
       if (closing) return { status: 'closing' };
       const connection = await ctx.integration.connection.active(PROVIDER_ID);
       const identity = connectionKey(connection);
@@ -193,6 +212,7 @@ export default Plugin.define({
         state.active = identity;
         state.snapshot = null;
         state.signature = null;
+        state.server = null;
         state.captured.clear();
         await ctx.provider.reload(); // Remove the previous account's catalog immediately.
       }
@@ -204,10 +224,25 @@ export default Plugin.define({
       const urlInput = typeof meta?.baseURL === 'string' ? meta.baseURL : undefined;
       if (!urlInput) throw new Error('Esta conexión no tiene URL; reconéctala mediante /connect');
       const baseURL = normalizeBaseURL(urlInput);
+
+      // Router-level props: role validation, autoload and capacity. These
+      // change only when the server restarts, so they are cached per connection.
+      if (!state.server) {
+        const server = await fetchServerProps(baseURL, credential.key);
+        assertRouterRole(server);
+        if (server) {
+          state.server = server;
+          if (server.autoload === false) {
+            console.info('[opencode-llamacpp-v2] El router no carga modelos automáticamente (--no-models-autoload)');
+          }
+        }
+      }
+
       let catalog;
       try {
-        catalog = await fetchCatalog(baseURL, credential.key, options, state.cache);
+        catalog = await fetchCatalog(baseURL, credential.key, options, state.cache, { reload });
       } catch (error) {
+        if (error?.status === 404) state.server = null; // A restarted server may have a different role.
         if (error?.status === 401 || error?.status === 403) {
           try {
             await ctx.integration.connection.status({
@@ -239,16 +274,29 @@ export default Plugin.define({
           integrationID: PROVIDER_ID, connection, status: undefined,
         });
       } catch { /* Not fatal for catalog updates. */ }
-      console.info(`[opencode-llamacpp-v2] ${models.length} modelos registrados; ${skipped.length} omitidos`);
+      const capacity = state.server?.maxInstances ? `; máx ${state.server.maxInstances} simultáneos` : '';
+      console.info(`[opencode-llamacpp-v2] ${models.length} modelos registrados; ${skipped.length} omitidos${capacity}`);
       for (const message of skipped) console.warn(`[opencode-llamacpp-v2] ${message}`);
       return { status: 'ok', models: models.length, skipped: skipped.length };
     }
 
     let queue = Promise.resolve();
     let pending = null;
-    function scheduleRefresh() {
+    let pendingReload = false;
+    function scheduleRefresh(reload = false) {
+      if (reload) pendingReload = true;
       if (pending) return pending;
-      const task = queue.then(refresh);
+      const task = (async () => {
+        let result;
+        // A manual reload requested while a refresh is in flight runs after it,
+        // so `?reload=1` is never lost.
+        do {
+          const doReload = pendingReload;
+          pendingReload = false;
+          result = await refresh({ reload: doReload });
+        } while (pendingReload && !closing);
+        return result;
+      })();
       queue = task.catch(error => {
         console.warn(`[opencode-llamacpp-v2] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
       });
@@ -262,7 +310,7 @@ export default Plugin.define({
         description: 'Actualizar modelos y contextos del servidor llama.cpp',
         execute: async () => {
           try {
-            const result = await scheduleRefresh();
+            const result = await scheduleRefresh(true);
             if (result?.status === 'no-connection') {
               await notify({
                 title: 'llama.cpp',
@@ -322,7 +370,6 @@ export default Plugin.define({
             continue;
           }
           if (event.type === 'session.step.first-token') {
-            if (!options.reasoning.enabled) continue;
             const modelId = detail?.sessionID ? sessionModels.get(detail.sessionID) : undefined;
             if (modelId && !state.captured.has(modelId)) {
               await scheduleRefresh().catch(() => {});
