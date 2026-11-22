@@ -4,8 +4,7 @@ import { normalizeBaseURL, routerModelsURL, parseRouterCatalog } from './lib/rou
 import { pluginOptions } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
-const PROVIDER_ID = 'llamacpp-router';
-const INTEGRATION_ID = 'llama.cpp';
+const PROVIDER_ID = 'llama.cpp';
 
 function connectionKey(connection) {
   if (!connection) return null;
@@ -42,7 +41,7 @@ function makeProvider(snapshot) {
   return {
     info: {
       ...Provider.Info.empty(id),
-      integrationID: Integration.ID.make(INTEGRATION_ID),
+      integrationID: Integration.ID.make(PROVIDER_ID),
       name: 'llama.cpp',
       activation: 'enabled',
       package: '@opencode/ai/providers/openai-compatible',
@@ -62,9 +61,9 @@ export default Plugin.define({
     let closing = false;
 
     const integrationReg = await ctx.integration.transform(editor => {
-      editor.update(INTEGRATION_ID, item => { item.name = 'llama.cpp'; });
+      editor.update(PROVIDER_ID, item => { item.name = 'llama.cpp'; });
       editor.method.update({
-        integrationID: INTEGRATION_ID,
+        integrationID: PROVIDER_ID,
         method: {
           type: 'key',
           label: 'Conectar servidor llama.cpp',
@@ -98,7 +97,7 @@ export default Plugin.define({
 
     async function refresh() {
       if (closing) return { status: 'closing' };
-      const connection = await ctx.integration.connection.active(INTEGRATION_ID);
+      const connection = await ctx.integration.connection.active(PROVIDER_ID);
       const identity = connectionKey(connection);
       if (identity !== state.active) {
         state.active = identity;
@@ -121,7 +120,7 @@ export default Plugin.define({
         if (error?.status === 401 || error?.status === 403) {
           try {
             await ctx.integration.connection.status({
-              integrationID: INTEGRATION_ID, connection,
+              integrationID: PROVIDER_ID, connection,
               status: { status: 'needs_auth', message: 'API key rechazada por llama.cpp' },
             });
           } catch { /* Connection status is optional for the catalog. */ }
@@ -132,7 +131,7 @@ export default Plugin.define({
       if (!models.length) throw new Error('No hay modelos de texto con contexto fijo verificable en /models');
 
       // Prevent a slow response from overwriting a newly selected connection.
-      const stillActive = await ctx.integration.connection.active(INTEGRATION_ID);
+      const stillActive = await ctx.integration.connection.active(PROVIDER_ID);
       if (connectionKey(stillActive) !== identity || closing) return { status: 'stale' };
 
       const keyHash = createHash('sha256').update(credential.key).digest('hex');
@@ -144,7 +143,7 @@ export default Plugin.define({
       }
       try {
         await ctx.integration.connection.status({
-          integrationID: INTEGRATION_ID, connection, status: undefined,
+          integrationID: PROVIDER_ID, connection, status: undefined,
         });
       } catch { /* Not fatal for catalog updates. */ }
       console.info(`[opencode-llamacpp-v2] ${models.length} modelos registrados; ${skipped.length} omitidos`);
@@ -206,7 +205,7 @@ export default Plugin.define({
         })) {
           if (closing) break;
           const detail = event.properties ?? event.data;
-          if (detail?.integrationID && detail.integrationID !== INTEGRATION_ID) continue;
+          if (detail?.integrationID && detail.integrationID !== PROVIDER_ID) continue;
           await scheduleRefresh().catch(() => {});
         }
       } catch (error) {

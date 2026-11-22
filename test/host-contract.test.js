@@ -92,13 +92,13 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(integration.refs.get('llama.cpp').name,'llama.cpp');
     assert.equal(integration.methods[0].method.type,'key');
     assert.equal(integration.methods[0].method.form[0].key,'baseURL');
-    assert.equal(provider.last.info.id,'llamacpp-router');
+    assert.equal(provider.last.info.id,'llama.cpp');
     assert.equal(provider.last.info.settings.baseURL,'http://127.0.0.1:8080/v1');
     assert.equal(provider.last.info.settings.apiKey,'fake-test-secret');
     assert.equal(provider.last.info.integrationID,'llama.cpp');
     assert.equal(provider.last.sourceConnection.id,'cred-test');
     assert.equal(provider.last.models.length,2);
-    assert.equal(provider.last.models[0].providerID,'llamacpp-router');
+    assert.equal(provider.last.models[0].providerID,'llama.cpp');
     assert.equal(provider.last.models[0].limit.context,131072);
     assert.equal(provider.last.models[0].limit.output,65536);
     assert.equal(provider.last.models[0].capabilities.tools,true);

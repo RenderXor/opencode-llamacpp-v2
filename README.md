@@ -53,7 +53,7 @@ Catálogo de OpenCode V2
 El plugin registra:
 
 - una integración de autenticación por API key;
-- un proveedor compatible con `@opencode/ai/providers/openai-compatible`, con ID interno `llamacpp-router`;
+- un proveedor compatible con `@opencode/ai/providers/openai-compatible`, con ID `llama.cpp`;
 - los modelos descubiertos y sus límites;
 - el comando `/llamacpp-refresh`;
 - un contrato RPC para enviar avisos a la TUI.
@@ -353,7 +353,7 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 - No es un plugin para llama-swap.
 - Los cambios de API de OpenCode V2 pueden requerir una actualización del plugin.
 - Debe evitarse ejecutar dos plugins que modifiquen el mismo proveedor y catálogo de modelos.
-- El ID interno del proveedor es `llamacpp-router`; las referencias antiguas a `llama.cpp/...` deben actualizarse.
+- El plugin publica el proveedor con ID `llama.cpp`. Si ya existe otro proveedor con ese ID, el usuario debe retirarlo o renombrarlo para evitar colisiones; el plugin no resuelve ese conflicto.
 - El servidor llama.cpp puede rechazar un modelo aunque su preset declare `--ctx-size` fijo.
 
 ## Seguridad
