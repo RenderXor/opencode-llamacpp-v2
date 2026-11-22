@@ -3,10 +3,19 @@ import assert from 'node:assert/strict';
 import { pluginOptions, DEFAULT_OUTPUT, MAX_REFRESH_SECONDS } from '../lib/options.js';
 import { DEFAULT_CONTEXT } from '../lib/router.js';
 
+const reasoning = {
+  enabled: true,
+  cache: true,
+  levels: [],
+  models: {},
+  budgets: {},
+};
+
 const defaults = {
   outputTokens: DEFAULT_OUTPUT,
   fallbackContext: DEFAULT_CONTEXT,
   interval: 0,
+  reasoning,
 };
 
 test('aplica los valores por defecto si no hay opciones', () => {
@@ -27,6 +36,7 @@ test('las opciones declaradas sobrescriben los valores por defecto', () => {
     outputTokens: 65536,
     fallbackContext: 32768,
     interval: 0,
+    reasoning,
   });
 });
 
@@ -55,4 +65,47 @@ test('rechaza intervalos de refresco por encima del máximo', () => {
   assert.equal(pluginOptions({ refreshIntervalSeconds: MAX_REFRESH_SECONDS }).interval, MAX_REFRESH_SECONDS * 1000);
   assert.equal(pluginOptions({ refreshIntervalSeconds: MAX_REFRESH_SECONDS + 1 }).interval, 0);
   assert.equal(pluginOptions({ refreshIntervalSeconds: Number.MAX_SAFE_INTEGER }).interval, 0);
+});
+
+test('reasoning se resuelve con valores por defecto', () => {
+  assert.deepEqual(pluginOptions({ reasoning: {} }).reasoning, reasoning);
+  assert.deepEqual(pluginOptions({ reasoning: 'nope' }).reasoning, reasoning);
+});
+
+test('reasoning acepta niveles globales, por modelo y presupuestos', () => {
+  assert.deepEqual(pluginOptions({
+    reasoning: {
+      enabled: false,
+      cache: false,
+      levels: ['low', 'high'],
+      models: { inkling: ['max'] },
+      budgets: { high: 4096 },
+    },
+  }).reasoning, {
+    enabled: false,
+    cache: false,
+    levels: ['low', 'high'],
+    models: { inkling: ['max'] },
+    budgets: { high: 4096 },
+  });
+});
+
+test('reasoning:false desactiva el descubrimiento', () => {
+  assert.equal(pluginOptions({ reasoning: false }).reasoning.enabled, false);
+});
+
+test('reasoning descarta niveles y presupuestos inválidos', () => {
+  assert.deepEqual(pluginOptions({
+    reasoning: {
+      levels: ['low', 'bad level', 'low', 3],
+      models: { good: ['high', 'bad/level'], bad: 'high' },
+      budgets: { high: 4096, low: -1, medium: '2048', max: 0 },
+    },
+  }).reasoning, {
+    enabled: true,
+    cache: true,
+    levels: ['low'],
+    models: { good: ['high'] },
+    budgets: { high: 4096 },
+  });
 });

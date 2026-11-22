@@ -25,17 +25,35 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     const rpcEvents=[];
     let rpcDisposed=false;
     const commands=[];
-    const events=[];
+    const eventQueue=[];
+    let wakeEvent;
+    const pushEvent=event=>{eventQueue.push(event);wakeEvent?.();};
+    const storage={data:new Map(),sets:0};
+    storage.get=async key=>storage.data.get(key);
+    storage.set=async (key,value)=>{storage.sets++;storage.data.set(key,value);};
+    let propsCalls=0;
     const connection={type:'credential',id:'cred-test'};
     const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://127.0.0.1:8080/v1'}};
     const payload={data:[{
-      id:'inkling-2-mini',status:{value:'unloaded',args:['llama-server','--ctx-size','131072','--fit','off']},
+      id:'inkling-2-mini',status:{value:'unloaded',args:['llama-server','--ctx-size','131072','--fit','off','--port','0'],preset:'[inkling-2-mini]\nmodel = inkling.gguf\nctx-size = 131072\n'},
       architecture:{input_modalities:['text'],output_modalities:['text']},context_length:1048576,
     },{
       id:'zzz-fallback',status:{value:'unloaded',args:['llama-server']},
       architecture:{input_modalities:['text'],output_modalities:['text']},
     }]};
     globalThis.fetch=async (url,req)=>{
+      if(url.endsWith('/props?model=inkling-2-mini&autoload=false')){
+        propsCalls++;
+        assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
+        return {ok:true,json:async()=>({
+          build_info:'b12631',
+          chat_template_caps:{
+            supports_reasoning_effort:true,
+            reasoning_effort_levels:['none','low','high'],
+            reasoning_effort_rejected:[],
+          },
+        })};
+      }
       assert.equal(url,'http://127.0.0.1:8080/models');
       assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
       // The real router reports the request time here; it must not affect the catalog.
@@ -44,6 +62,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     };
     const ctx={
       options:{maxOutputTokens:65536,fallbackContext:65536},
+      storage,
       integration:{
         transform:async cb=>{
           cb({
@@ -81,11 +100,17 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
         cb({add:item=>commands.push(item)});return {dispose:async()=>{}};
       }},
       event:{subscribe:({signal})=>(async function*(){
-        await new Promise(resolve=>{
-          if(signal.aborted) return resolve();
-          signal.addEventListener('abort',resolve,{once:true});
-        });
-        for(const event of events) yield event;
+        while(!signal.aborted){
+          if(!eventQueue.length){
+            await new Promise(resolve=>{
+              if(signal.aborted) return resolve();
+              wakeEvent=resolve;
+              signal.addEventListener('abort',resolve,{once:true});
+            });
+            wakeEvent=undefined;
+          }
+          while(eventQueue.length) yield eventQueue.shift();
+        }
       })()},
     };
     const cleanup=await plugin.setup(ctx);
@@ -104,12 +129,40 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(provider.last.models[0].capabilities.tools,true);
     assert.equal(provider.last.models[0].time.released,0);
     assert.deepEqual(provider.last.models[0].variants,[]);
+    assert.equal(propsCalls,0,'un modelo no residente no se consulta con /props');
     assert.equal(provider.last.models[1].limit.context,65536);
     assert.equal(provider.last.models[1].capabilities.tools,true);
+
+    // Selecting a model still does not load it; the first token does.
+    pushEvent({type:'session.model.selected',data:{sessionID:'s1',model:{providerID:'llama.cpp',id:'inkling-2-mini'}}});
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(propsCalls,0,'seleccionar un modelo no lo carga');
+
+    payload.data[0].status.value='loaded';
+    pushEvent({type:'session.step.started',data:{sessionID:'s1',model:{providerID:'llama.cpp',id:'inkling-2-mini'}}});
+    pushEvent({type:'session.step.first-token',data:{sessionID:'s1'}});
+    await new Promise(resolve=>setTimeout(resolve,50));
+    assert.equal(propsCalls,1,'el primer token descubre un modelo ya cargado');
+    assert.deepEqual(provider.last.models[0].variants,[
+      {id:'none',settings:{reasoningEffort:'none'}},
+      {id:'low',settings:{reasoningEffort:'low'}},
+      {id:'high',settings:{reasoningEffort:'high'}},
+    ]);
+    const cache=storage.data.get('reasoning-cache-v1');
+    assert.equal(cache.version,1);
+    assert.deepEqual(cache.entries['http://127.0.0.1:8080/v1|inkling-2-mini'].levels,['none','low','high']);
+
+    // A second first-token in the same process must not repeat /props.
+    pushEvent({type:'session.step.first-token',data:{sessionID:'s1'}});
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(propsCalls,1,'las capacidades ya capturadas no se repiten');
+
     assert.equal(commands[0].name,'llamacpp-refresh');
     const reloadsAfterSetup=provider.reloads;
     await commands[0].execute();
     assert.equal(provider.reloads,reloadsAfterSetup,'unchanged catalog must not reload');
+    assert.equal(propsCalls,2,'loaded models are re-checked on refresh');
+    assert.equal(storage.sets,1,'unchanged capabilities must not rewrite the cache');
     assert.equal(rpcEvents.length,1);
     assert.equal(rpcEvents[0].name,'toast');
     assert.equal(rpcEvents[0].data.variant,'success');

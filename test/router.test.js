@@ -124,6 +124,36 @@ test('uses meta context for sleeping models without dividing it again', () => {
   assert.equal(result.contextSource,'loaded-meta');
 });
 
+test('publica variantes de razonamiento desde los caps descubiertos', () => {
+  const model=fixture('inkling',131072);
+  const result=mapModel(model,{
+    caps:{ inkling:{ supports:true, levels:['low','high'], rejected:[] } },
+  });
+  assert.deepEqual(result.variants,[
+    { id:'low', settings:{ reasoningEffort:'low' } },
+    { id:'high', settings:{ reasoningEffort:'high' } },
+  ]);
+});
+
+test('sin caps ni configuración no publica variantes', () => {
+  assert.deepEqual(mapModel(fixture('plain',131072)).variants,[]);
+});
+
+test('usa los niveles de reserva cuando no hay caps', () => {
+  const result=mapModel(fixture('unknown',131072),{
+    reasoning:{
+      enabled:true,
+      levels:['low','high'],
+      models:{},
+      budgets:{ high:2048 },
+    },
+  });
+  assert.deepEqual(result.variants,[
+    { id:'low', settings:{ reasoningEffort:'low' } },
+    { id:'high', settings:{ reasoningEffort:'high' }, body:{ reasoning_budget_tokens:2048 } },
+  ]);
+});
+
 test('sets reasoning compatibility for auto and deepseek', () => {
   assert.deepEqual(mapModel(fixture('auto',131072)).compatibility,{reasoningField:'reasoning_content'});
   const deepseek=fixture('deepseek',131072);

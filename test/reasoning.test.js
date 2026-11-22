@@ -1,0 +1,216 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeLevels,
+  parseCaps,
+  isResident,
+  variantsFor,
+  presetFingerprint,
+  cachedCaps,
+  cacheKey,
+  decodeCache,
+  pruneCache,
+  propsURL,
+} from '../lib/reasoning.js';
+
+test('normaliza niveles válidos, elimina duplicados y descarta basura', () => {
+  assert.deepEqual(
+    normalizeLevels(['low', ' high ', 'low', '', 'bad level', 3, 'none']),
+    ['low', 'high', 'none'],
+  );
+  assert.deepEqual(normalizeLevels('low'), []);
+  assert.deepEqual(normalizeLevels(undefined), []);
+});
+
+test('parseCaps extrae niveles, rechazados y build', () => {
+  assert.deepEqual(parseCaps({
+    build_info: 'b12631',
+    chat_template_caps: {
+      supports_reasoning_effort: true,
+      reasoning_effort_levels: ['none', 'low', 'high'],
+      reasoning_effort_rejected: ['bad'],
+    },
+  }), {
+    supports: true,
+    levels: ['none', 'low', 'high'],
+    rejected: ['bad'],
+    build: 'b12631',
+  });
+});
+
+test('isResident incluye instancias cargadas y dormidas', () => {
+  assert.equal(isResident({ status: { value: 'loaded' } }), true);
+  assert.equal(isResident({ status: { value: 'sleeping' } }), true);
+  assert.equal(isResident({ status: { value: 'unloaded' } }), false);
+  assert.equal(isResident({}), false);
+});
+
+test('parseCaps devuelve null cuando llama.cpp no ofrece la información', () => {
+  assert.equal(parseCaps(null), null);
+  assert.equal(parseCaps({}), null);
+  assert.equal(parseCaps({ chat_template_caps: 'nope' }), null);
+});
+
+test('parseCaps distingue un modelo sin effort de uno desconocido', () => {
+  assert.deepEqual(parseCaps({
+    chat_template_caps: { supports_reasoning_effort: false },
+  }), {
+    supports: false,
+    levels: [],
+    rejected: [],
+    build: undefined,
+  });
+});
+
+test('variantsFor publica solo los niveles descubiertos y válidos', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: true, levels: ['low', 'high', 'bad'], rejected: ['bad'] }, {}),
+    [
+      { id: 'low', settings: { reasoningEffort: 'low' } },
+      { id: 'high', settings: { reasoningEffort: 'high' } },
+    ],
+  );
+});
+
+test('variantsFor no inventa niveles cuando llama.cpp dice que no hay effort', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: false, levels: [], rejected: [] }, { levels: ['low', 'high'] }),
+    [],
+  );
+});
+
+test('variantsFor usa el fallback por modelo y luego el global', () => {
+  const reasoning = { models: { model: ['high'] }, levels: ['low'] };
+  assert.deepEqual(variantsFor('model', null, reasoning), [
+    { id: 'high', settings: { reasoningEffort: 'high' } },
+  ]);
+  assert.deepEqual(variantsFor('otro', null, reasoning), [
+    { id: 'low', settings: { reasoningEffort: 'low' } },
+  ]);
+});
+
+test('variantsFor aplica presupuestos por nivel', () => {
+  assert.deepEqual(
+    variantsFor('model', null, {
+      levels: ['low', 'high'],
+      budgets: { high: 4096 },
+    }),
+    [
+      { id: 'low', settings: { reasoningEffort: 'low' } },
+      { id: 'high', settings: { reasoningEffort: 'high' }, body: { reasoning_budget_tokens: 4096 } },
+    ],
+  );
+});
+
+test('variantsFor respeta enabled=false', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: true, levels: ['low'] }, { enabled: false }),
+    [],
+  );
+});
+
+test('la huella depende del preset y no del puerto volátil', () => {
+  const model = {
+    id: 'model',
+    status: {
+      value: 'unloaded',
+      args: ['llama-server', '--model', 'model.gguf', '--port', '0'],
+      preset: '[model]\nmodel = model.gguf\n',
+    },
+  };
+  const first = presetFingerprint(model);
+  const second = presetFingerprint({
+    ...model,
+    status: { ...model.status, args: [...model.status.args.slice(0, -1), '62141'] },
+  });
+  const changed = presetFingerprint({
+    ...model,
+    status: { ...model.status, preset: '[model]\nmodel = other.gguf\n' },
+  });
+  assert.equal(first, second);
+  assert.notEqual(first, changed);
+});
+
+test('la huella ignora claves del preset ajenas a la plantilla', () => {
+  const base = {
+    id: 'model',
+    status: { preset: '[model]\nmodel = model.gguf\ntemperature = 1.0\nctx-size = 131072\n' },
+  };
+  const changed = {
+    id: 'model',
+    status: { preset: '[model]\nmodel = model.gguf\ntemperature = 0.2\nctx-size = 65536\n' },
+  };
+  assert.equal(presetFingerprint(base), presetFingerprint(changed));
+});
+
+test('la huella usa los argumentos si no hay preset, sin el puerto', () => {
+  const model = {
+    id: 'model',
+    status: { args: ['llama-server', '--model', 'model.gguf', '--port', '0'] },
+  };
+  const first = presetFingerprint(model);
+  const second = presetFingerprint({
+    id: 'model',
+    status: { args: ['llama-server', '--model', 'model.gguf', '--port', '62141'] },
+  });
+  assert.equal(first, second);
+});
+
+test('propsURL apunta a /props con autoload=false y codifica el modelo', () => {
+  assert.equal(
+    propsURL('http://127.0.0.1:8080/v1', 'a b'),
+    'http://127.0.0.1:8080/props?model=a%20b&autoload=false',
+  );
+  assert.equal(
+    propsURL('https://host/llama/v1', 'qwen'),
+    'https://host/llama/props?model=qwen&autoload=false',
+  );
+});
+
+test('cacheKey separa la conexión y el modelo', () => {
+  assert.equal(cacheKey('http://127.0.0.1:8080/v1', 'model'), 'http://127.0.0.1:8080/v1|model');
+});
+
+test('cachedCaps solo aplica la entrada si coinciden URL y huella', () => {
+  const model = { id: 'model', status: { preset: '[model]\nmodel = model.gguf\n' } };
+  const key = 'http://127.0.0.1:8080/v1|model';
+  const entry = {
+    fingerprint: presetFingerprint(model),
+    supports: true,
+    levels: ['low'],
+    rejected: [],
+    capturedAt: 1,
+  };
+  assert.deepEqual(cachedCaps(model, 'http://127.0.0.1:8080/v1', { [key]: entry }), entry);
+  assert.equal(
+    cachedCaps(model, 'http://127.0.0.1:8080/v1', { [key]: { ...entry, fingerprint: 'other' } }),
+    undefined,
+  );
+  assert.equal(cachedCaps(model, 'http://other:8080/v1', { [key]: entry }), undefined);
+});
+
+test('pruneCache conserva las entradas más recientes', () => {
+  const entries = Object.fromEntries(
+    Array.from({ length: 5 }, (_, index) => [`model-${index}`, { capturedAt: index }]),
+  );
+  assert.deepEqual(Object.keys(pruneCache(entries, 3)), ['model-4', 'model-3', 'model-2']);
+  assert.equal(Object.keys(pruneCache(entries, 10)).length, 5);
+});
+
+test('decodeCache descarta documentos y entradas inválidas', () => {
+  assert.deepEqual(decodeCache(undefined), { version: 1, entries: {} });
+  assert.deepEqual(decodeCache({ version: 2, entries: {} }), { version: 1, entries: {} });
+  assert.deepEqual(decodeCache({
+    version: 1,
+    entries: {
+      valid: { fingerprint: 'abc', levels: ['low'], rejected: [], capturedAt: 10 },
+      missing: { levels: ['low'] },
+      wrong: 'nope',
+    },
+  }), {
+    version: 1,
+    entries: {
+      valid: { fingerprint: 'abc', supports: false, levels: ['low'], rejected: [], capturedAt: 10 },
+    },
+  });
+});
