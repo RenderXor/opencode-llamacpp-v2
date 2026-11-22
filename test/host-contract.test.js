@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root=dirname(dirname(fileURLToPath(import.meta.url)));
+
+test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2E test)', async () => {
+  const source=await readFile(join(root,'index.js'),'utf8');
+  const altered=source.replace("from '@opencode/plugin'", "from './test/mock-opencode.js'")
+    .replace("from './rpc.js'", "from './test/mock-rpc.js'");
+  assert.notEqual(source,altered,'source must import plugin');
+  assert.match(altered,/mock-opencode\.js/,'source must import the plugin mock');
+  assert.match(altered,/mock-rpc\.js/,'source must import the RPC mock');
+  const tmp=join(root,`__mock_index_${process.pid}.mjs`);
+  const originalFetch=globalThis.fetch;
+  await writeFile(tmp,altered);
+  try {
+    const mod=await import(pathToFileURL(tmp).href);
+    const plugin=mod.default;
+    assert.equal(plugin.id,'local.llamacpp-router');
+    const integration={refs:new Map(),methods:[],transforms:[]};
+    const provider={last:null,cb:null,reloads:0};
+    const rpcEvents=[];
+    let rpcDisposed=false;
+    const commands=[];
+    const events=[];
+    const connection={type:'credential',id:'cred-test'};
+    const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://192.168.2.49:8080/v1'}};
+    const payload={data:[{
+      id:'inkling-2-mini',status:{value:'unloaded',args:['llama-server','--ctx-size','131072','--fit','off']},
+      architecture:{input_modalities:['text'],output_modalities:['text']},context_length:1048576,
+    },{
+      id:'zzz-fallback',status:{value:'unloaded',args:['llama-server']},
+      architecture:{input_modalities:['text'],output_modalities:['text']},
+    }]};
+    globalThis.fetch=async (url,req)=>{
+      assert.equal(url,'http://192.168.2.49:8080/models');
+      assert.equal(req.headers.Authorization,'Bearer fake-test-secret');
+      // The real router reports the request time here; it must not affect the catalog.
+      payload.data[0].created=Math.floor(Date.now()/1000);
+      return {ok:true,json:async()=>payload};
+    };
+    const ctx={
+      options:{maxOutputTokens:65536,fallbackContext:65536},
+      integration:{
+        transform:async cb=>{
+          cb({
+            get:id=>integration.refs.get(id),
+            update:(id,action)=>{
+              const ref=integration.refs.get(id)??{id,name:id};action(ref);integration.refs.set(id,ref);
+            },
+            method:{update:item=>integration.methods.push(item)},
+          });
+          return {dispose:async()=>{}};
+        },
+        reload:async()=>{},
+        connection:{active:async()=>connection,resolve:async()=>credential,status:async()=>{}},
+      },
+      provider:{
+        transform:async cb=>{provider.cb=cb;return {dispose:async()=>{}};},
+        reload:async()=>{
+          provider.reloads++;
+          let def=null;
+          provider.cb({add:x=>{def=x;}});
+          provider.last=def;
+        },
+      },
+      rpc:{
+        register:async (definition,handlers)=>{
+          assert.equal(definition.id,'local.llamacpp-router');
+          assert.deepEqual(handlers,{});
+          return {
+            events:{emit:async(name,data)=>{rpcEvents.push({name,data});}},
+            dispose:async()=>{rpcDisposed=true;},
+          };
+        },
+      },
+      command:{transform:async cb=>{
+        cb({add:item=>commands.push(item)});return {dispose:async()=>{}};
+      }},
+      event:{subscribe:({signal})=>(async function*(){
+        await new Promise(resolve=>{
+          if(signal.aborted) return resolve();
+          signal.addEventListener('abort',resolve,{once:true});
+        });
+        for(const event of events) yield event;
+      })()},
+    };
+    const cleanup=await plugin.setup(ctx);
+    assert.equal(integration.refs.get('llama.cpp').name,'llama.cpp');
+    assert.equal(integration.methods[0].method.type,'key');
+    assert.equal(integration.methods[0].method.form[0].key,'baseURL');
+    assert.equal(provider.last.info.settings.baseURL,'http://192.168.2.49:8080/v1');
+    assert.equal(provider.last.info.integrationID,'llama.cpp');
+    assert.equal(provider.last.sourceConnection.id,'cred-test');
+    assert.equal(provider.last.models.length,2);
+    assert.equal(provider.last.models[0].limit.context,131072);
+    assert.equal(provider.last.models[0].limit.output,65536);
+    assert.equal(provider.last.models[0].capabilities.tools,true);
+    assert.equal(provider.last.models[0].time.released,0);
+    assert.deepEqual(provider.last.models[0].variants,[]);
+    assert.equal(provider.last.models[1].limit.context,65536);
+    assert.equal(provider.last.models[1].capabilities.tools,true);
+    assert.equal(commands[0].name,'llamacpp-refresh');
+    const reloadsAfterSetup=provider.reloads;
+    await commands[0].execute();
+    assert.equal(provider.reloads,reloadsAfterSetup,'unchanged catalog must not reload');
+    assert.equal(rpcEvents.length,1);
+    assert.equal(rpcEvents[0].name,'toast');
+    assert.equal(rpcEvents[0].data.variant,'success');
+    assert.match(rpcEvents[0].data.message,/2 modelos/);
+
+    globalThis.fetch=async()=>({ok:false,status:500,json:async()=>({})});
+    await commands[0].execute();
+    assert.equal(rpcEvents.length,2);
+    assert.equal(rpcEvents[1].name,'toast');
+    assert.equal(rpcEvents[1].data.variant,'error');
+    assert.match(rpcEvents[1].data.message,/HTTP 500/);
+
+    await cleanup();
+    assert.equal(rpcDisposed,true);
+  } finally {
+    globalThis.fetch=originalFetch;
+    await unlink(tmp).catch(()=>{});
+  }
+});

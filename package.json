@@ -1,0 +1,9 @@
+{
+  "name": "opencode-llamacpp-router-local",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./index.js", "./rpc": "./rpc.js", "./tui": "./tui.js" },
+  "dependencies": { "@opencode/plugin": "2.3.2" },
+  "scripts": { "test": "node --test test/*.test.js" }
+}

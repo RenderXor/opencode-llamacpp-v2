@@ -1,0 +1,143 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeBaseURL, routerModelsURL, flagValue, configuredContext, mapModel, parseRouterCatalog } from '../lib/router.js';
+
+const fixture = (id, ctx, max=262144, additions={}) => ({
+  id, created: 1795341231, status: {
+    value:'unloaded',
+    args:['llama-server.exe','--model',`D:/Modelos-GGUF/${id}.gguf`,'--jinja','--ctx-size',String(ctx),'--fit','off','--reasoning','on'],
+  },
+  architecture:{input_modalities:['text'],output_modalities:['text']},
+  context_length:max,
+  ...additions,
+});
+
+test('/v1 base URL and reverse proxy prefix', () => {
+  assert.equal(normalizeBaseURL('http://192.168.2.49:8080/v1'), 'http://192.168.2.49:8080/v1');
+  assert.equal(normalizeBaseURL('http://192.168.2.49:8080'), 'http://192.168.2.49:8080/v1');
+  assert.equal(routerModelsURL(normalizeBaseURL('https://server/llama/v1')), 'https://server/llama/models');
+  assert.throws(()=>normalizeBaseURL('ftp://host'),/http/);
+  assert.throws(()=>normalizeBaseURL('http://user:secret@host'),/contraseña/);
+});
+
+test('reads the fixed context, not the advertised training context', () => {
+  const model=fixture('inkling-2-mini',131072,1048576);
+  const result=mapModel(model);
+  assert.equal(result.context,131072);
+  assert.equal(result.contextSource,'fixed-preset');
+  assert.equal(result.output,32000);
+  assert.equal(result.capabilities.tools,true);
+  assert.deepEqual(result.capabilities.input,['text']);
+  assert.equal('created' in result,false);
+});
+
+test('four non-standard configured contexts', () => {
+  const cases=[['qwen3.8-27b',49152],['qwen3.8-27b-gsq-rco',65000],
+    ['swift-1.5-qwen2.8-27b-gsq-rco',35000],['ternary-bonsai-2-27b',65536]];
+  for(const [id, size] of cases) assert.equal(mapModel(fixture(id,size)).context,size);
+});
+
+test('recognizes fixed config in preset string as fallback', () => {
+  const model=fixture('model',131072);
+  model.status.args=['llama-server'];
+  model.status.preset='[model]\nctx-size = 65000\nfit = off\n';
+  assert.equal(configuredContext(model).context,65000);
+});
+
+test('accepts an explicit context regardless of --fit', () => {
+  const model=fixture('explicit',131072);
+  model.status.args=['llama-server','--ctx-size','131072','--fit','on'];
+  assert.equal(configuredContext(model).context,131072);
+  model.status.args=['llama-server','--ctx-size','131072'];
+  assert.equal(configuredContext(model).context,131072);
+});
+
+test('uses the default fallback context when none is defined', () => {
+  const model=fixture('no-context',131072);
+  model.status.args=['llama-server','--fit','on'];
+  assert.equal(configuredContext(model).context,null);
+  const result=mapModel(model);
+  assert.equal(result.context,131072);
+  assert.equal(result.contextSource,'fallback');
+});
+
+test('fallback context is configurable and zero disables it', () => {
+  const model=fixture('no-context',131072);
+  model.status.args=['llama-server'];
+  assert.equal(mapModel(model,{fallbackContext:32768}).context,32768);
+  assert.equal(mapModel(model,{fallbackContext:0}).error,'no-context: No hay --ctx-size válido');
+});
+
+test('omits models that are not available even with a fallback', () => {
+  for (const status of [
+    {value:'downloading'},
+    {value:'incomplete'},
+    {value:'unloaded',failed:true},
+  ]) {
+    const model=fixture('not-ready',131072);
+    model.status={...model.status,...status,args:['llama-server']};
+    assert.ok(mapModel(model).error);
+  }
+});
+
+test('prefer measured effective context if loaded', () => {
+  const model=fixture('loaded',131072);
+  model.status.value='loaded';
+  model.memory={effective:{n_ctx:65000}};
+  assert.equal(configuredContext(model).context,65000);
+});
+
+test('modalities and tool capability', () => {
+  const model=fixture('gemma4-e2b',131072,131072,{
+    architecture:{input_modalities:['text','image','audio'],output_modalities:['text']},
+  });
+  const result=mapModel(model);
+  assert.deepEqual(result.capabilities.input,['text','image','audio']);
+  assert.equal(result.capabilities.tools,true);
+});
+
+test('always advertises tools for llama.cpp models',()=>{
+  assert.equal(mapModel(fixture('some',131072)).capabilities.tools,true);
+  assert.equal(mapModel(fixture('other',49152)).capabilities.tools,true);
+});
+
+test('output cap can be configured, never exceeds context or explicit n-predict',()=>{
+  const model=fixture('q',49152);
+  model.status.args.push('--n-predict','4096');
+  assert.equal(mapModel(model,{outputTokens:65536}).output,4096);
+  model.status.args.pop(); model.status.args.pop();
+  assert.equal(mapModel(model,{outputTokens:65536}).output,49152);
+});
+
+test('rejects invalid catalog and can still skip models without context',()=>{
+  assert.throws(()=>parseRouterCatalog({foo:[]}),/data/);
+  const good=fixture('good',131072);
+  const bad=fixture('bad',131072);
+  bad.status.args=['llama-server'];
+  const result=parseRouterCatalog({data:[bad,good]},{fallbackContext:0});
+  assert.equal(result.models.length,1);
+  assert.equal(result.skipped.length,1);
+  assert.equal(result.models[0].id,'good');
+});
+
+test('keeps models without context by using the fallback',()=>{
+  const bad=fixture('bad',131072);
+  bad.status.args=['llama-server'];
+  const result=parseRouterCatalog({data:[bad]});
+  assert.equal(result.models.length,1);
+  assert.equal(result.skipped.length,0);
+  assert.equal(result.models[0].context,131072);
+  assert.equal(result.models[0].contextSource,'fallback');
+});
+
+test('avoids non-chat output-only modalities',()=>{
+  const result=mapModel(fixture('decision',131072,262144,{
+    architecture:{input_modalities:['text'],output_modalities:['decisions']}
+  }));
+  assert.ok(result.error);
+});
+
+test('supports both --flag value and --flag=value',()=>{
+  assert.equal(flagValue(['--ctx-size=35000'],['--ctx-size']),'35000');
+  assert.equal(flagValue(['--ctx-size','35000'],['--ctx-size']),'35000');
+});
