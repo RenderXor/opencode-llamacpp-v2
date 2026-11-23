@@ -6,12 +6,13 @@ import { formatProgressBar, progressPercent } from './lib/progress.js';
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
 const BAR_WIDTH = 10;
 const VISIBLE = new Set(['loading', 'downloading', 'loaded', 'failed']);
+const HIDE_DELAY = new Map([['loaded', 2000], ['failed', 3000], ['unloaded', 3000], ['incomplete', 3000]]);
 
 export default Plugin.define({
   id: 'opencode-llamacpp-v2.tui',
   setup(context) {
     const currentDirectory = context.location?.directory ?? context.data?.location?.default?.().directory;
-    const initialProgress = { model: '', status: 'idle', value: null, current: '', stages: [], phase: '' };
+    const initialProgress = { model: '', status: 'idle', value: null, current: '', phase: '' };
     let progress;
     let setProgress;
     if (typeof context.storage?.memory === 'function') {
@@ -49,23 +50,18 @@ export default Plugin.define({
         draft.status = data.status;
         draft.value = value ?? (data.status === 'loaded' ? 1 : null);
         draft.current = typeof data.current === 'string' ? data.current : '';
-        draft.stages = Array.isArray(data.stages) ? data.stages.filter(stage => typeof stage === 'string') : [];
         draft.phase = typeof data.phase === 'string' ? data.phase : '';
       });
       if (hideTimer) {
         clearTimeout(hideTimer);
         hideTimer = undefined;
       }
-      if (data.status === 'loaded') {
+      const delay = HIDE_DELAY.get(data.status);
+      if (delay) {
         hideTimer = setTimeout(() => {
           hideTimer = undefined;
           setProgress(draft => { draft.status = 'idle'; draft.value = null; });
-        }, 2000);
-      } else if (data.status === 'failed' || data.status === 'unloaded' || data.status === 'incomplete') {
-        hideTimer = setTimeout(() => {
-          hideTimer = undefined;
-          setProgress(draft => { draft.status = 'idle'; draft.value = null; });
-        }, 3000);
+        }, delay);
       }
     };
 

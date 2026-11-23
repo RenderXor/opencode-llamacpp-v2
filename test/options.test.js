@@ -94,6 +94,19 @@ test('reasoning:false desactiva el descubrimiento', () => {
   assert.equal(pluginOptions({ reasoning: false }).reasoning.enabled, false);
 });
 
+test('las opciones de reasoning no comparten contenedores entre llamadas', () => {
+  const first = pluginOptions({}).reasoning;
+  first.models.custom = ['high'];
+  first.budgets.high = 1024;
+  first.levels.push('low');
+
+  assert.deepEqual(pluginOptions({}).reasoning, reasoning);
+  assert.deepEqual(pluginOptions({ reasoning: false }).reasoning, {
+    ...reasoning,
+    enabled: false,
+  });
+});
+
 test('reasoning descarta niveles y presupuestos inválidos', () => {
   assert.deepEqual(pluginOptions({
     reasoning: {

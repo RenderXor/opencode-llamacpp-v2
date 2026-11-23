@@ -14,26 +14,25 @@ function connectionKey(connection) {
   return connection.type === 'credential' ? `credential:${connection.id}` : `env:${connection.name}`;
 }
 
-async function fetchProps(baseURL, apiKey, modelId) {
-  const response = await fetch(propsURL(baseURL, modelId), {
+async function fetchJSON(url, apiKey, timeout) {
+  const response = await fetch(url, {
     method: 'GET',
     redirect: 'error',
     headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) return null;
-  return parseProps(await response.json());
+  return response.json();
+}
+
+async function fetchProps(baseURL, apiKey, modelId) {
+  const payload = await fetchJSON(propsURL(baseURL, modelId), apiKey, 5000);
+  return payload ? parseProps(payload) : null;
 }
 
 async function fetchServerProps(baseURL, apiKey) {
-  const response = await fetch(serverPropsURL(baseURL), {
-    method: 'GET',
-    redirect: 'error',
-    headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok) return null;
-  return parseServerProps(await response.json());
+  const payload = await fetchJSON(serverPropsURL(baseURL), apiKey, 5000);
+  return payload ? parseServerProps(payload) : null;
 }
 
 /**
@@ -394,7 +393,6 @@ export default Plugin.define({
       return { status: 'ok', models: models.length, skipped: skipped.length };
     }
 
-    let queue = Promise.resolve();
     let pending = null;
     let pendingReload = false;
     function scheduleRefresh(reload = false) {
@@ -411,7 +409,7 @@ export default Plugin.define({
         } while (pendingReload && !closing);
         return result;
       })();
-      queue = task.catch(error => {
+      void task.catch(error => {
         console.warn(`[opencode-llamacpp-v2] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
       });
       pending = task.finally(() => { pending = null; });
@@ -455,7 +453,7 @@ export default Plugin.define({
     });
 
     // Observe credentials, account switches and llama.cpp steps. The first token
-    // means the router has loaded the model, so /props can finally report its levels.
+    // triggers one capability refresh per model so /props can report its levels.
     const controller = new AbortController();
     const sessionModels = new Map();
     void (async () => {
@@ -472,7 +470,7 @@ export default Plugin.define({
           signal: controller.signal,
         })) {
           if (closing) break;
-          const detail = event.data ?? event.properties;
+          const detail = event.data;
           if (event.type === 'session.model.selected' || event.type === 'session.step.started') {
             const sessionID = detail?.sessionID;
             const model = detail?.model;
