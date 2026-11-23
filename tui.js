@@ -5,7 +5,7 @@ import { formatProgressBar, progressPercent } from './lib/progress.js';
 
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
 const BAR_WIDTH = 10;
-const VISIBLE = new Set(['loading', 'downloading', 'prefill', 'loaded', 'failed']);
+const VISIBLE = new Set(['loading', 'downloading', 'loaded', 'failed']);
 
 export default Plugin.define({
   id: 'opencode-llamacpp-v2.tui',
@@ -61,11 +61,6 @@ export default Plugin.define({
           hideTimer = undefined;
           setProgress(draft => { draft.status = 'idle'; draft.value = null; });
         }, 2000);
-      } else if (data.status === 'prefill' && typeof value === 'number' && value >= 1) {
-        hideTimer = setTimeout(() => {
-          hideTimer = undefined;
-          setProgress(draft => { draft.status = 'idle'; draft.value = null; });
-        }, 2500);
       } else if (data.status === 'failed' || data.status === 'unloaded' || data.status === 'incomplete') {
         hideTimer = setTimeout(() => {
           hideTimer = undefined;
@@ -83,18 +78,13 @@ export default Plugin.define({
       }
       const value = Number.isFinite(progress.value) ? progress.value : progress.status === 'loaded' ? 1 : undefined;
       if (value === undefined) {
-        const verb = progress.status === 'downloading' || progress.phase === 'download'
-          ? 'descargando…'
-          : progress.status === 'prefill'
-            ? 'prefill…'
-            : 'cargando…';
+        const verb = progress.status === 'downloading' || progress.phase === 'download' ? 'descargando…' : 'cargando…';
         return jsx('text', { fg: context.theme?.text?.base, children: `${short} ${verb}` });
       }
       const bar = formatProgressBar(value, BAR_WIDTH);
       const percent = progressPercent(value);
       const stage = progress.status === 'loading' && progress.current ? ` ${progress.current}` : '';
-      const prefix = progress.status === 'prefill' ? ' prefill' : '';
-      return jsx('text', { fg: context.theme?.text?.base, children: `${short}${stage}${prefix} ${bar} ${percent}%` });
+      return jsx('text', { fg: context.theme?.text?.base, children: `${short}${stage} ${bar} ${percent}%` });
     };
 
     try {

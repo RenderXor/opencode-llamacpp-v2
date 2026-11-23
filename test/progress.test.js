@@ -5,7 +5,6 @@ import {
   progressPercent,
   formatProgressBar,
   parseProgressEvent,
-  parsePrefillSlot,
 } from '../lib/progress.js';
 import { createSSEParser, readSSE } from '../lib/sse.js';
 
@@ -126,72 +125,6 @@ test('parseProgressEvent avisa de models_reload e ignora el resto', () => {
   assert.equal(parseProgressEvent({ model: 'qwen', event: 'model_memory', data: {} }), null);
   assert.equal(parseProgressEvent(null), null);
   assert.equal(parseProgressEvent({ model: 3, event: 'status_change' }), null);
-});
-
-test('parsePrefillSlot calcula el progreso del prefill', () => {
-  assert.deepEqual(parsePrefillSlot({
-    id: 0,
-    is_processing: true,
-    id_task: 7,
-    n_prompt_tokens: 1000,
-    n_prompt_tokens_processed: 620,
-    n_prompt_tokens_cache: 0,
-    next_token: [{ n_decoded: 0, n_remain: 100 }],
-  }), {
-    active: true,
-    value: 0.62,
-    processed: 620,
-    total: 1000,
-    cache: 0,
-    decoded: 0,
-    task: 7,
-  });
-});
-
-test('parsePrefillSlot suma la caché y acota al 100%', () => {
-  assert.deepEqual(parsePrefillSlot({
-    is_processing: true,
-    n_prompt_tokens: 1000,
-    n_prompt_tokens_processed: 300,
-    n_prompt_tokens_cache: 200,
-    next_token: [{ n_decoded: 0 }],
-  }), {
-    active: true,
-    value: 0.5,
-    processed: 500,
-    total: 1000,
-    cache: 200,
-    decoded: 0,
-    task: undefined,
-  });
-  assert.equal(parsePrefillSlot({
-    is_processing: true,
-    n_prompt_tokens: 900,
-    n_prompt_tokens_processed: 1000,
-    n_prompt_tokens_cache: 0,
-    next_token: [{ n_decoded: 0 }],
-  }).value, 1);
-});
-
-test('parsePrefillSlot distingue generación, idle y datos ausentes', () => {
-  assert.deepEqual(parsePrefillSlot({
-    is_processing: true,
-    n_prompt_tokens: 1000,
-    n_prompt_tokens_processed: 1000,
-    next_token: [{ n_decoded: 3 }],
-  }), { active: false, done: true, decoded: 3 });
-  assert.equal(parsePrefillSlot({ is_processing: false }), null);
-  assert.equal(parsePrefillSlot({ is_processing: true, n_prompt_tokens: 0 }), null);
-  assert.equal(parsePrefillSlot(null), null);
-});
-
-test('parsePrefillSlot elige el slot que está procesando', () => {
-  const result = parsePrefillSlot([
-    { id: 0, is_processing: false },
-    { id: 1, is_processing: true, n_prompt_tokens: 100, n_prompt_tokens_processed: 25, next_token: [{ n_decoded: 0 }] },
-  ]);
-  assert.equal(result.value, 0.25);
-  assert.equal(result.total, 100);
 });
 
 test('createSSEParser tolera fragmentos, CRLF y comentarios', () => {

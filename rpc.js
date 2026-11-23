@@ -24,7 +24,7 @@ export const LlamacppRouter = Rpc.define({
           model: { type: 'string' },
           event: { type: 'string' },
           status: { type: 'string' },
-          phase: { type: 'string', enum: ['load', 'download', 'prefill'] },
+          phase: { type: 'string', enum: ['load', 'download'] },
           value: { type: 'number' },
           stageValue: { type: 'number' },
           current: { type: 'string' },
