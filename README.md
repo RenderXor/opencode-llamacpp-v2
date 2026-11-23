@@ -117,7 +117,7 @@ Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
 La instalación manual es útil para desarrollo, pruebas o entornos sin acceso a npm.
 
-El directorio debe contener `index.js`, `rpc.js`, `tui.js`, `lib/options.js`, `lib/router.js` y `package.json`.
+El directorio debe contener `index.js`, `rpc.js`, `tui.js`, `lib/` y `package.json`; las dependencias se instalan con npm en el paso siguiente.
 
 ### Windows
 
@@ -324,7 +324,7 @@ Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`. Tod
 | --- | --- | --- |
 | `maxOutputTokens` | `32000` | Tope de salida solicitado por OpenCode. Se ajusta al contexto y a un `--n-predict` positivo. No es una capacidad máxima detectada del GGUF. |
 | `fallbackContext` | `131072` | Contexto aplicado solo cuando el modelo no declara `--ctx-size`, no ofrece contexto efectivo ni declara `context_length`. `0` desactiva el fallback. |
-| `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor mayor o igual que `30` activa consultas periódicas. |
+| `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor entre `30` y `86400` (24 h) activa consultas periódicas. |
 | `reasoning` | ver abajo | Descubrimiento, caché y variants de razonamiento. |
 
 ### Opciones de razonamiento
@@ -526,7 +526,7 @@ No sustituyen una validación extremo a extremo en una instalación real de Open
 
 ### Prueba E2E contra un router real
 
-Desde una copia del repositorio y con un router levantado:
+Desde una copia del repositorio (el script no se incluye en el paquete npm) y con un router levantado:
 
 ```bash
 LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs
@@ -561,6 +561,8 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 ├── LICENSE
 └── README.md
 ```
+
+El paquete npm solo publica `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.md`, `LICENSE` y `package.json`. Las carpetas `test/` y `scripts/` son de desarrollo y no se incluyen.
 
 ## Compatibilidad y limitaciones
 
