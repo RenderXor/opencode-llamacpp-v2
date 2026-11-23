@@ -228,7 +228,8 @@ qwen3.5-4b-mtp prefill ██████░░░░ 62%
 - Funciona con cargas iniciadas por OpenCode, por la WebUI o con `POST /models/load`.
 - El porcentaje se reparte entre etapas: `text_model`, `spec_model` y `mmproj_model`.
 - Las descargas agregan `done/total` de todos los ficheros.
-- Durante el prefill de una petición, consulta `GET /slots?model=<id>` cada segundo y muestra `prefill` con su porcentaje. Desaparece 2,5 segundos después del primer token.
+- Durante el prefill de una petición, consulta `GET /slots?model=<id>` cada segundo y muestra `prefill` con su porcentaje. El sondeo termina cuando el slot empieza a generar o cuando el paso finaliza, y la barra desaparece 2,5 segundos después.
+- No usa `session.step.first-token` para cerrar el prefill: en OpenCode 2.3 ese evento se emite al abrir el stream del proveedor, antes del prefill real.
 - No usa `--metrics`; el prefill sale de `/slots`.
 - Si el router no expone `/models/sse` o `/slots`, la barra correspondiente se desactiva y el resto del plugin sigue funcionando.
 - Requiere una build de llama.cpp que emita `progress` en `status_change`; `b12631` lo hace.

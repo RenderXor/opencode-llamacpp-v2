@@ -38,6 +38,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     let reloadCalls=0;
     let sseCalls=0;
     let slotsCalls=0;
+    const slotsState={decoded:0,processed:620,total:1000};
     const connection={type:'credential',id:'cred-test'};
     const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://127.0.0.1:8080/v1'}};
     const payload={data:[{
@@ -96,10 +97,10 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
           id:0,
           is_processing:true,
           id_task:7,
-          n_prompt_tokens:1000,
-          n_prompt_tokens_processed:620,
+          n_prompt_tokens:slotsState.total,
+          n_prompt_tokens_processed:slotsState.decoded>0?slotsState.total:slotsState.processed,
           n_prompt_tokens_cache:0,
-          next_token:[{n_decoded:0,n_remain:100}],
+          next_token:[{n_decoded:slotsState.decoded,n_remain:100}],
         })};
       }
       assert.ok(url.startsWith('http://127.0.0.1:8080/models'),url);
@@ -207,9 +208,22 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(propsCalls,0,'seleccionar un modelo no lo carga');
 
     payload.data[0].status.value='loaded';
+    // The step starts the /slots poller; the first sample is shown as prefill.
+    const prefillBefore=prefillEvents().length;
+    slotsCalls=0;
     pushEvent({type:'session.step.started',data:{sessionID:'s1',model:{providerID:'llama.cpp',id:'inkling-2-mini'}}});
+    await new Promise(resolve=>setTimeout(resolve,40));
+    assert.equal(slotsCalls,1,'el prefill consulta /slots una vez');
+    assert.equal(prefillEvents().length,prefillBefore+1);
+    assert.equal(prefillEvents()[prefillBefore].data.value,0.62);
+
+    // `session.step.first-token` opens the provider stream before the real first
+    // token, so it must not stop the poller.
     pushEvent({type:'session.step.first-token',data:{sessionID:'s1'}});
-    await new Promise(resolve=>setTimeout(resolve,50));
+    await new Promise(resolve=>setTimeout(resolve,1100));
+    assert.ok(slotsCalls>=2,'el primer token no detiene el sondeo');
+    assert.equal(prefillEvents().length,prefillBefore+2,'sigue emitiendo el prefill');
+    assert.equal(prefillEvents()[prefillBefore+1].data.value,0.62);
     assert.equal(propsCalls,1,'el primer token descubre un modelo ya cargado');
     assert.deepEqual(provider.last.models[0].variants,[
       {id:'none',settings:{reasoningEffort:'none'}},
@@ -227,17 +241,25 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(propsCalls,1,'las capacidades ya capturadas no se repiten');
 
-    // A step without a model payload uses the remembered model and starts the prefill poller.
-    const prefillBefore=prefillEvents().length;
-    slotsCalls=0;
+    // When the slot starts generating the poller emits 100% and stops.
+    slotsState.decoded=1;
+    await new Promise(resolve=>setTimeout(resolve,1100));
+    const last=prefillEvents().at(-1);
+    assert.equal(last.data.value,1,'el prefill termina al empezar la generación');
+    const callsAtEnd=slotsCalls;
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    assert.equal(slotsCalls,callsAtEnd,'el sondeo se detiene tras la generación');
+
+    // Cancelling or failing the step hides the bar instead of faking 100%.
+    slotsState.decoded=0;
+    slotsState.processed=620;
     pushEvent({type:'session.step.started',data:{sessionID:'s1'}});
+    await new Promise(resolve=>setTimeout(resolve,60));
+    pushEvent({type:'session.step.ended',data:{sessionID:'s1'}});
     await new Promise(resolve=>setTimeout(resolve,40));
-    assert.equal(slotsCalls,1,'el prefill consulta /slots una vez');
-    pushEvent({type:'session.step.first-token',data:{sessionID:'s1'}});
-    await new Promise(resolve=>setTimeout(resolve,40));
-    assert.equal(prefillEvents().length,prefillBefore+2);
-    assert.equal(prefillEvents()[prefillBefore].data.value,0.62);
-    assert.equal(prefillEvents()[prefillBefore+1].data.value,1);
+    const cancelled=prefillEvents().at(-1);
+    assert.equal(cancelled.data.status,'idle','al cancelar no se muestra un 100% falso');
+    assert.equal(cancelled.data.value,undefined);
 
     assert.equal(commands[0].name,'llamacpp-refresh');
     const reloadsAfterSetup=provider.reloads;

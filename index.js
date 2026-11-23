@@ -251,14 +251,16 @@ export default Plugin.define({
 
     /**
      * Polls GET /slots?model=<id> once per second while a step is running.
-     * Only the prefill phase is shown; generation is ignored.
+     * `session.step.first-token` fires when the provider opens the stream, not
+     * when the model emits its first token, so the poller stops only when
+     * `/slots` reports generation or the step ends.
      */
     function startPrefill(sessionID, model) {
       const endpoint = state.endpoint;
       if (!endpoint || !model) return;
       stopPrefill();
       const controller = new AbortController();
-      const poller = { sessionID, model, controller, seen: false, task: undefined };
+      const poller = { sessionID, model, controller, seen: false };
       state.prefill = poller;
       void (async () => {
         const started = Date.now();
@@ -275,18 +277,12 @@ export default Plugin.define({
                 signal: controller.signal,
               });
               if (!response.ok) {
-                if (poller.seen) break;
-                if (Date.now() - started > 30000) break;
+                if (poller.seen || Date.now() - started > 120000) break;
                 await wait(1000, controller.signal);
                 continue;
               }
               const prefill = parsePrefillSlot(await response.json());
               if (prefill) {
-                if (poller.task === undefined && prefill.task !== undefined) {
-                  poller.task = prefill.task;
-                } else if (prefill.task !== undefined && poller.task !== prefill.task) {
-                  break;
-                }
                 if (prefill.active) {
                   poller.seen = true;
                   emitProgress({
@@ -306,10 +302,9 @@ export default Plugin.define({
                 emitProgress({ model, event: 'prefill', status: 'prefill', phase: 'prefill', value: 1 });
                 break;
               }
-              if (!poller.seen && Date.now() - started > 30000) break;
-              if (Date.now() - started > 120000) break;
-            } catch (error) {
-              if (controller.signal.aborted) break;
+              if (!poller.seen && Date.now() - started > 120000) break;
+              if (Date.now() - started > 300000) break;
+            } catch {
               break;
             }
             await wait(1000, controller.signal);
@@ -564,6 +559,8 @@ export default Plugin.define({
             'session.model.selected',
             'session.step.started',
             'session.step.first-token',
+            'session.step.ended',
+            'session.step.failed',
             'session.deleted',
           ],
           signal: controller.signal,
@@ -595,21 +592,26 @@ export default Plugin.define({
           }
           if (event.type === 'session.step.first-token') {
             const sessionID = detail?.sessionID;
+            const modelId = sessionID ? sessionModels.get(sessionID) : undefined;
+            if (modelId && !state.captured.has(modelId)) {
+              await scheduleRefresh().catch(() => {});
+            }
+            continue;
+          }
+          if (event.type === 'session.step.ended' || event.type === 'session.step.failed') {
+            const sessionID = detail?.sessionID;
             if (sessionID && state.prefill?.sessionID === sessionID) {
+              // The step ended while still prefilling (cancel or error): hide the
+              // bar instead of showing a fake 100%.
               if (state.prefill.seen) {
                 emitProgress({
                   model: state.prefill.model,
                   event: 'prefill',
-                  status: 'prefill',
+                  status: 'idle',
                   phase: 'prefill',
-                  value: 1,
                 });
               }
               stopPrefill(sessionID);
-            }
-            const modelId = sessionID ? sessionModels.get(sessionID) : undefined;
-            if (modelId && !state.captured.has(modelId)) {
-              await scheduleRefresh().catch(() => {});
             }
             continue;
           }
