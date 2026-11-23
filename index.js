@@ -274,7 +274,12 @@ export default Plugin.define({
                 },
                 signal: controller.signal,
               });
-              if (!response.ok) break;
+              if (!response.ok) {
+                if (poller.seen) break;
+                if (Date.now() - started > 30000) break;
+                await wait(1000, controller.signal);
+                continue;
+              }
               const prefill = parsePrefillSlot(await response.json());
               if (prefill) {
                 if (poller.task === undefined && prefill.task !== undefined) {
@@ -301,7 +306,7 @@ export default Plugin.define({
                 emitProgress({ model, event: 'prefill', status: 'prefill', phase: 'prefill', value: 1 });
                 break;
               }
-              if (!poller.seen && Date.now() - started > 5000) break;
+              if (!poller.seen && Date.now() - started > 30000) break;
               if (Date.now() - started > 120000) break;
             } catch (error) {
               if (controller.signal.aborted) break;
@@ -568,11 +573,13 @@ export default Plugin.define({
           if (event.type === 'session.model.selected' || event.type === 'session.step.started') {
             const sessionID = detail?.sessionID;
             const model = detail?.model;
-            if (sessionID && model?.providerID === PROVIDER_ID) {
-              sessionModels.set(sessionID, model.id);
+            const eventModelId = model?.providerID === PROVIDER_ID ? model.id : undefined;
+            const modelId = eventModelId ?? (sessionID ? sessionModels.get(sessionID) : undefined);
+            if (sessionID && modelId) {
+              sessionModels.set(sessionID, modelId);
               if (event.type === 'session.step.started') {
                 stopPrefill();
-                startPrefill(sessionID, model.id);
+                startPrefill(sessionID, modelId);
               }
             } else if (sessionID) {
               sessionModels.delete(sessionID);

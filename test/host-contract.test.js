@@ -227,13 +227,13 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(propsCalls,1,'las capacidades ya capturadas no se repiten');
 
-    // A new step triggers the prefill poller; the first token closes it at 100%.
+    // A step without a model payload uses the remembered model and starts the prefill poller.
     const prefillBefore=prefillEvents().length;
     slotsCalls=0;
-    pushEvent({type:'session.step.started',data:{sessionID:'s2',model:{providerID:'llama.cpp',id:'inkling-2-mini'}}});
+    pushEvent({type:'session.step.started',data:{sessionID:'s1'}});
     await new Promise(resolve=>setTimeout(resolve,40));
     assert.equal(slotsCalls,1,'el prefill consulta /slots una vez');
-    pushEvent({type:'session.step.first-token',data:{sessionID:'s2'}});
+    pushEvent({type:'session.step.first-token',data:{sessionID:'s1'}});
     await new Promise(resolve=>setTimeout(resolve,40));
     assert.equal(prefillEvents().length,prefillBefore+2);
     assert.equal(prefillEvents()[prefillBefore].data.value,0.62);
