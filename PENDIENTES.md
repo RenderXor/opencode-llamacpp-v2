@@ -33,7 +33,9 @@ Implementado en 1.2.0 para la barra de progreso. El heurístico de `session.step
 - [x] Mostrar progreso de carga o descarga con `progress` y `memory` cuando el usuario haya pedido la acción.
 - [x] Reconectar con backoff si el servidor se reinicia.
 - [x] Agregar descargas por `done/total` y repartir la carga entre `text_model`, `spec_model` y `mmproj_model`.
+- [x] Mostrar el prefill con `GET /slots?model=<id>` cada segundo y ocultarlo 2,5 segundos después del primer token.
 - [ ] Añadir `memory` al evento de progreso para mostrar VRAM durante la carga.
+- [ ] No se usará `--metrics` de momento; el prefill sale de `/slots`.
 
 Nota: `GET /models/sse` también está disponible en modo de un solo modelo, pero el plugin exige modo router.
 

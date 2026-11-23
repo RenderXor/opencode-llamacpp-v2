@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, flagValue, configuredContext, mapModel, parseRouterCatalog } from '../lib/router.js';
+import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, serverSlotsURL, parseServerProps, assertRouterRole, flagValue, configuredContext, mapModel, parseRouterCatalog } from '../lib/router.js';
 
 const fixture = (id, ctx, max=262144, additions={}) => ({
   id, created: 1795341231, status: {
@@ -33,6 +33,10 @@ test('serverPropsURL quita /v1 y conserva el prefijo del proxy', () => {
 
 test('serverSSEURL apunta a /models/sse', () => {
   assert.equal(serverSSEURL('https://host/llama/v1'), 'https://host/llama/models/sse');
+});
+
+test('serverSlotsURL apunta a /slots con el modelo', () => {
+  assert.equal(serverSlotsURL('https://host/llama/v1', 'a b'), 'https://host/llama/slots?model=a+b');
 });
 
 test('parseServerProps lee el rol, autoload y el máximo de instancias', () => {

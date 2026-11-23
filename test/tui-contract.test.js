@@ -17,6 +17,8 @@ test('TUI registration contract shows toasts and progress and resubscribes after
   assert.match(altered,/mock-opentui-jsx\.js/,'source must import the JSX mock');
   const tmp=join(root,`__mock_tui_${process.pid}.mjs`);
   await writeFile(tmp,altered);
+  let cleanup=null;
+  let cleaned=false;
   try {
     const mod=await import(pathToFileURL(tmp).href);
     const plugin=mod.default;
@@ -65,7 +67,7 @@ test('TUI registration contract shows toasts and progress and resubscribes after
       },
     };
 
-    const cleanup=await plugin.setup(context);
+    cleanup=await plugin.setup(context);
     assert.equal(rpcCalls,1);
     assert.equal(listeners.get('toast').length,1);
     assert.equal(listeners.get('progress').length,1);
@@ -101,6 +103,26 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.match(loading.props.children,/█/);
     assert.match(loading.props.children,/░/);
 
+    listeners.get('progress')[0]({data:{
+      model:'qwen3.5-4b-mtp',
+      status:'prefill',
+      phase:'prefill',
+      value:0.62,
+    }});
+    const prefill=slots[0].render();
+    assert.equal(prefill.type,'text');
+    assert.match(prefill.props.children,/prefill/);
+    assert.match(prefill.props.children,/62%/);
+
+    listeners.get('progress')[0]({data:{
+      model:'qwen3.5-4b-mtp',
+      status:'prefill',
+      phase:'prefill',
+      value:1,
+    }});
+    const prefillDone=slots[0].render();
+    assert.match(prefillDone.props.children,/100%/);
+
     listeners.get('progress')[0]({data:{model:'qwen3.5-4b-mtp',status:'loaded',value:1}});
     const loaded=slots[0].render();
     assert.match(loaded.props.children,/100%/);
@@ -115,11 +137,13 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.equal(toasts[2].variant,'warning');
 
     cleanup();
+    cleaned=true;
     assert.equal(serverUnsubscribed,true);
     assert.equal(listeners.get('toast').length,0);
     assert.equal(listeners.get('progress').length,0);
     assert.equal(slots.length,0);
   } finally {
+    if(!cleaned && cleanup){ try { cleanup(); } catch { /* best effort */ } }
     await unlink(tmp).catch(()=>{});
   }
 });

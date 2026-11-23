@@ -15,6 +15,8 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
   assert.match(altered,/mock-rpc\.js/,'source must import the RPC mock');
   const tmp=join(root,`__mock_index_${process.pid}.mjs`);
   const originalFetch=globalThis.fetch;
+  let cleanup=null;
+  let cleaned=false;
   await writeFile(tmp,altered);
   try {
     const mod=await import(pathToFileURL(tmp).href);
@@ -35,6 +37,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     let serverPropsCalls=0;
     let reloadCalls=0;
     let sseCalls=0;
+    let slotsCalls=0;
     const connection={type:'credential',id:'cred-test'};
     const credential={type:'key',key:'fake-test-secret',metadata:{baseURL:'http://127.0.0.1:8080/v1'}};
     const payload={data:[{
@@ -84,6 +87,19 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
             })+'\n\n'));
             controller.close();
           },
+        })};
+      }
+      if(url==='http://127.0.0.1:8080/slots?model=inkling-2-mini'){
+        slotsCalls++;
+        assert.equal(req.headers.Authorization,`Bearer ${credential.key}`);
+        return {ok:true,json:async()=>({
+          id:0,
+          is_processing:true,
+          id_task:7,
+          n_prompt_tokens:1000,
+          n_prompt_tokens_processed:620,
+          n_prompt_tokens_cache:0,
+          next_token:[{n_decoded:0,n_remain:100}],
         })};
       }
       assert.ok(url.startsWith('http://127.0.0.1:8080/models'),url);
@@ -146,7 +162,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
         }
       })()},
     };
-    const cleanup=await plugin.setup(ctx);
+    cleanup=await plugin.setup(ctx);
     assert.equal(integration.refs.get('llama.cpp').name,'llama.cpp');
     assert.equal(integration.methods[0].method.type,'key');
     assert.equal(integration.methods[0].method.form[0].key,'baseURL');
@@ -169,8 +185,10 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(sseCalls,1,'se abre /models/sse una vez');
     const progressEvents=()=>rpcEvents.filter(event=>event.name==='progress');
     const toastEvents=()=>rpcEvents.filter(event=>event.name==='toast');
-    assert.equal(progressEvents().length,1);
-    assert.deepEqual(progressEvents()[0].data,{
+    const loadEvents=()=>progressEvents().filter(event=>event.data.phase==='load');
+    const prefillEvents=()=>progressEvents().filter(event=>event.data.phase==='prefill');
+    assert.equal(loadEvents().length,1);
+    assert.deepEqual(loadEvents()[0].data,{
       model:'inkling-2-mini',
       event:'status_change',
       status:'loading',
@@ -209,6 +227,18 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal(propsCalls,1,'las capacidades ya capturadas no se repiten');
 
+    // A new step triggers the prefill poller; the first token closes it at 100%.
+    const prefillBefore=prefillEvents().length;
+    slotsCalls=0;
+    pushEvent({type:'session.step.started',data:{sessionID:'s2',model:{providerID:'llama.cpp',id:'inkling-2-mini'}}});
+    await new Promise(resolve=>setTimeout(resolve,40));
+    assert.equal(slotsCalls,1,'el prefill consulta /slots una vez');
+    pushEvent({type:'session.step.first-token',data:{sessionID:'s2'}});
+    await new Promise(resolve=>setTimeout(resolve,40));
+    assert.equal(prefillEvents().length,prefillBefore+2);
+    assert.equal(prefillEvents()[prefillBefore].data.value,0.62);
+    assert.equal(prefillEvents()[prefillBefore+1].data.value,1);
+
     assert.equal(commands[0].name,'llamacpp-refresh');
     const reloadsAfterSetup=provider.reloads;
     await commands[0].execute();
@@ -237,8 +267,10 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.match(toastEvents()[2].data.message,/HTTP 500/);
 
     await cleanup();
+    cleaned=true;
     assert.equal(rpcDisposed,true);
   } finally {
+    if(!cleaned && cleanup){ try { await cleanup(); } catch { /* best effort */ } }
     globalThis.fetch=originalFetch;
     await unlink(tmp).catch(()=>{});
   }

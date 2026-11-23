@@ -5,7 +5,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.2.0` |
+| Versión | `1.3.0` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -42,6 +42,7 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 - Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
 - Escucha `GET /models/sse` y muestra el progreso de carga o descarga en la TUI.
+- Consulta `GET /slots` cada segundo durante el prefill y muestra su progreso en la TUI.
 
 ## Cómo funciona
 
@@ -221,12 +222,15 @@ Mientras el router carga un modelo, el plugin escucha `GET /models/sse` y muestr
 
 ```text
 qwen3.5-4b-mtp text_model ███░░░░░░░ 25%
+qwen3.5-4b-mtp prefill ██████░░░░ 62%
 ```
 
 - Funciona con cargas iniciadas por OpenCode, por la WebUI o con `POST /models/load`.
 - El porcentaje se reparte entre etapas: `text_model`, `spec_model` y `mmproj_model`.
 - Las descargas agregan `done/total` de todos los ficheros.
-- Si el router no expone `/models/sse`, la barra se desactiva y el resto del plugin sigue funcionando.
+- Durante el prefill de una petición, consulta `GET /slots?model=<id>` cada segundo y muestra `prefill` con su porcentaje. Desaparece 2,5 segundos después del primer token.
+- No usa `--metrics`; el prefill sale de `/slots`.
+- Si el router no expone `/models/sse` o `/slots`, la barra correspondiente se desactiva y el resto del plugin sigue funcionando.
 - Requiere una build de llama.cpp que emita `progress` en `status_change`; `b12631` lo hace.
 
 ## Thinking effort
@@ -516,6 +520,7 @@ Las pruebas cubren:
 - detección de herramientas según `supports_tools` y `supports_tool_calls`;
 - validación del rol de router, catálogo con `status` por modelo y recarga de fuentes con `?reload=1`;
 - progreso de carga y descarga: parser SSE, agregación por etapas y barra de la TUI;
+- progreso de prefill por `/slots`, con sondeo de 1 segundo y cierre al primer token;
 - niveles de razonamiento, presupuestos de pensamiento y huellas de plantilla;
 - caché persistente para modelos no residentes;
 - refresco al recibir el primer token de una respuesta;

@@ -14,6 +14,8 @@ test('un modelo no cargado reutiliza los niveles guardados en caché', async () 
     .replace("from './rpc.js'", "from './test/mock-rpc.js'");
   const tmp = join(root, `__mock_cache_${process.pid}.mjs`);
   const originalFetch = globalThis.fetch;
+  let cleanup = null;
+  let cleaned = false;
   await writeFile(tmp, altered);
   try {
     const mod = await import(pathToFileURL(tmp).href);
@@ -101,7 +103,7 @@ test('un modelo no cargado reutiliza los niveles guardados en caché', async () 
         })(),
       },
     };
-    const cleanup = await mod.default.setup(ctx);
+    cleanup = await mod.default.setup(ctx);
     assert.deepEqual(ctx.definition.models[0].variants, [
       { id: 'low', settings: { reasoningEffort: 'low' } },
       { id: 'high', settings: { reasoningEffort: 'high' } },
@@ -109,7 +111,9 @@ test('un modelo no cargado reutiliza los niveles guardados en caché', async () 
     assert.equal(propsCalls, 0, 'un modelo dormido no debe consultarse con /props');
     assert.equal(serverPropsCalls, 1, 'el rol del router se comprueba al arrancar');
     await cleanup();
+    cleaned = true;
   } finally {
+    if (!cleaned && cleanup) { try { await cleanup(); } catch { /* best effort */ } }
     globalThis.fetch = originalFetch;
     await unlink(tmp).catch(() => {});
   }

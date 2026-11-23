@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
-import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
+import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, serverSlotsURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
 import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache } from './lib/reasoning.js';
-import { parseProgressEvent } from './lib/progress.js';
+import { parseProgressEvent, parsePrefillSlot, clamp01 } from './lib/progress.js';
 import { readSSE } from './lib/sse.js';
 import { pluginOptions } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
@@ -144,6 +144,8 @@ export default Plugin.define({
       server: null,
       progressStream: null,
       progressDisabled: null,
+      prefill: null,
+      endpoint: null,
       cache: decodeCache(undefined),
       cacheSignature: '',
       captured: new Set(),
@@ -228,6 +230,91 @@ export default Plugin.define({
 
     let progressEmitError = false;
 
+    function emitProgress(event) {
+      rpc.events.emit('progress', event).then(
+        () => { progressEmitError = false; },
+        error => {
+          if (progressEmitError) return;
+          progressEmitError = true;
+          console.warn(`[opencode-llamacpp-v2] No se pudo emitir el progreso: ${error instanceof Error ? error.message : String(error)}`);
+        },
+      );
+    }
+
+    function stopPrefill(sessionID) {
+      const current = state.prefill;
+      if (!current) return;
+      if (sessionID && current.sessionID !== sessionID) return;
+      state.prefill = null;
+      try { current.controller.abort(); } catch { /* Already closed. */ }
+    }
+
+    /**
+     * Polls GET /slots?model=<id> once per second while a step is running.
+     * Only the prefill phase is shown; generation is ignored.
+     */
+    function startPrefill(sessionID, model) {
+      const endpoint = state.endpoint;
+      if (!endpoint || !model) return;
+      stopPrefill();
+      const controller = new AbortController();
+      const poller = { sessionID, model, controller, seen: false, task: undefined };
+      state.prefill = poller;
+      void (async () => {
+        const started = Date.now();
+        try {
+          while (!controller.signal.aborted && !closing) {
+            try {
+              const response = await fetch(serverSlotsURL(endpoint.baseURL, model), {
+                method: 'GET',
+                redirect: 'error',
+                headers: {
+                  Accept: 'application/json',
+                  ...(endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {}),
+                },
+                signal: controller.signal,
+              });
+              if (!response.ok) break;
+              const prefill = parsePrefillSlot(await response.json());
+              if (prefill) {
+                if (poller.task === undefined && prefill.task !== undefined) {
+                  poller.task = prefill.task;
+                } else if (prefill.task !== undefined && poller.task !== prefill.task) {
+                  break;
+                }
+                if (prefill.active) {
+                  poller.seen = true;
+                  emitProgress({
+                    model,
+                    event: 'prefill',
+                    status: 'prefill',
+                    phase: 'prefill',
+                    value: prefill.value,
+                  });
+                } else if (prefill.done) {
+                  if (poller.seen) {
+                    emitProgress({ model, event: 'prefill', status: 'prefill', phase: 'prefill', value: 1 });
+                  }
+                  break;
+                }
+              } else if (poller.seen) {
+                emitProgress({ model, event: 'prefill', status: 'prefill', phase: 'prefill', value: 1 });
+                break;
+              }
+              if (!poller.seen && Date.now() - started > 5000) break;
+              if (Date.now() - started > 120000) break;
+            } catch (error) {
+              if (controller.signal.aborted) break;
+              break;
+            }
+            await wait(1000, controller.signal);
+          }
+        } finally {
+          if (state.prefill?.controller === controller) state.prefill = null;
+        }
+      })();
+    }
+
     /**
      * Subscribes to the router's /models/sse while the connection is active.
      * The stream carries real loading progress (`progress.value` in [0, 1])
@@ -269,14 +356,12 @@ export default Plugin.define({
                   void scheduleRefresh().catch(() => {});
                   return;
                 }
-                rpc.events.emit('progress', event).then(
-                  () => { progressEmitError = false; },
-                  error => {
-                    if (progressEmitError) return;
-                    progressEmitError = true;
-                    console.warn(`[opencode-llamacpp-v2] No se pudo emitir el progreso: ${error instanceof Error ? error.message : String(error)}`);
-                  },
-                );
+                emitProgress(event);
+                if (event.status === 'loaded') {
+                  for (const [sessionID, modelId] of sessionModels) {
+                    if (modelId === event.model) startPrefill(sessionID, event.model);
+                  }
+                }
                 if (event.status === 'loaded' || event.status === 'unloaded' || event.status === 'sleeping' || event.status === 'failed') {
                   void scheduleRefresh().catch(() => {});
                 }
@@ -310,24 +395,32 @@ export default Plugin.define({
         state.signature = null;
         state.server = null;
         state.progressDisabled = null;
+        state.endpoint = null;
         stopProgressStream();
+        stopPrefill();
         state.captured.clear();
         await ctx.provider.reload(); // Remove the previous account's catalog immediately.
       }
       if (!connection) {
+        state.endpoint = null;
         stopProgressStream();
+        stopPrefill();
         return { status: 'no-connection' };
       }
 
       const credential = await ctx.integration.connection.resolve(connection);
       if (credential?.type !== 'key') {
+        state.endpoint = null;
         stopProgressStream();
+        stopPrefill();
         throw new Error('La conexión debe usar una API key');
       }
       const meta = credential.metadata;
       const urlInput = typeof meta?.baseURL === 'string' ? meta.baseURL : undefined;
       if (!urlInput) {
+        state.endpoint = null;
         stopProgressStream();
+        stopPrefill();
         throw new Error('Esta conexión no tiene URL; reconéctala mediante /connect');
       }
       const baseURL = normalizeBaseURL(urlInput);
@@ -346,6 +439,7 @@ export default Plugin.define({
       }
 
       ensureProgressStream(baseURL, credential.key, identity);
+      state.endpoint = { identity, baseURL, apiKey: credential.key };
 
       let catalog;
       try {
@@ -353,7 +447,9 @@ export default Plugin.define({
       } catch (error) {
         if (error?.status === 404) state.server = null; // A restarted server may have a different role.
         if (error?.status === 401 || error?.status === 403) {
+          state.endpoint = null;
           stopProgressStream();
+          stopPrefill();
           try {
             await ctx.integration.connection.status({
               integrationID: PROVIDER_ID, connection,
@@ -472,22 +568,49 @@ export default Plugin.define({
           if (event.type === 'session.model.selected' || event.type === 'session.step.started') {
             const sessionID = detail?.sessionID;
             const model = detail?.model;
-            if (sessionID && model?.providerID === PROVIDER_ID) sessionModels.set(sessionID, model.id);
-            else if (sessionID) sessionModels.delete(sessionID);
-            if (event.type === 'session.model.selected' && model?.providerID === PROVIDER_ID) {
-              await scheduleRefresh().catch(() => {});
+            if (sessionID && model?.providerID === PROVIDER_ID) {
+              sessionModels.set(sessionID, model.id);
+              if (event.type === 'session.step.started') {
+                stopPrefill();
+                startPrefill(sessionID, model.id);
+              }
+            } else if (sessionID) {
+              sessionModels.delete(sessionID);
+              stopPrefill(sessionID);
+            }
+            if (event.type === 'session.model.selected') {
+              stopPrefill();
+              if (model?.providerID === PROVIDER_ID) {
+                await scheduleRefresh().catch(() => {});
+              }
             }
             continue;
           }
           if (event.type === 'session.step.first-token') {
-            const modelId = detail?.sessionID ? sessionModels.get(detail.sessionID) : undefined;
+            const sessionID = detail?.sessionID;
+            if (sessionID && state.prefill?.sessionID === sessionID) {
+              if (state.prefill.seen) {
+                emitProgress({
+                  model: state.prefill.model,
+                  event: 'prefill',
+                  status: 'prefill',
+                  phase: 'prefill',
+                  value: 1,
+                });
+              }
+              stopPrefill(sessionID);
+            }
+            const modelId = sessionID ? sessionModels.get(sessionID) : undefined;
             if (modelId && !state.captured.has(modelId)) {
               await scheduleRefresh().catch(() => {});
             }
             continue;
           }
           if (event.type === 'session.deleted') {
-            if (detail?.sessionID) sessionModels.delete(detail.sessionID);
+            if (detail?.sessionID) {
+              sessionModels.delete(detail.sessionID);
+              stopPrefill(detail.sessionID);
+            }
             continue;
           }
           if (detail?.integrationID && detail.integrationID !== PROVIDER_ID) continue;
@@ -507,6 +630,7 @@ export default Plugin.define({
     return async () => {
       closing = true;
       stopProgressStream();
+      stopPrefill();
       controller.abort();
       if (timer) clearInterval(timer);
       await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose()]);
