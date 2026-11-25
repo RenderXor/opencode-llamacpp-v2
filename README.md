@@ -1,5 +1,7 @@
 # opencode-llamacpp-v2
 
+**Español** | [English](#english)
+
 Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router** y publica sus modelos en el catálogo de OpenCode.
 
 | Dato | Valor |
@@ -95,7 +97,15 @@ opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
 opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
 ```
 
-Después, añade las opciones en la entrada creada dentro de `opencode.jsonc`:
+Después, añade el plugin en `opencode.jsonc`. **No es necesario declarar ninguna opción**: todas son opcionales y, si se omiten, se aplican los valores por defecto del código. La configuración mínima es solo el paquete:
+
+```jsonc
+{
+  "plugins": ["@renderxor/opencode-llamacpp-v2@latest"]
+}
+```
+
+Ejemplo con todas las opciones disponibles:
 
 ```jsonc
 {
@@ -104,12 +114,32 @@ Después, añade las opciones en la entrada creada dentro de `opencode.jsonc`:
       "package": "@renderxor/opencode-llamacpp-v2@latest",
       "options": {
         "maxOutputTokens": 32000,
-        "fallbackContext": 131072
+        "fallbackContext": 131072,
+        "refreshIntervalSeconds": 0,
+        "reasoning": {
+          "enabled": true,
+          "cache": true,
+          "levels": [],
+          "models": {},
+          "budgets": {}
+        }
       }
     }
   ]
 }
 ```
+
+| Opción | Valor por defecto | Descripción |
+| --- | --- | --- |
+| `maxOutputTokens` | `32000` | Tope de salida solicitado por OpenCode. Se ajusta al contexto y a un `--n-predict` positivo. No es una capacidad máxima detectada del GGUF. |
+| `fallbackContext` | `131072` | Contexto aplicado solo cuando el modelo no declara `--ctx-size`, no ofrece contexto efectivo ni declara `context_length`. `0` desactiva el fallback. |
+| `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor entre `30` y `86400` (24 h) activa consultas periódicas. |
+| `reasoning` | ver campos siguientes | Grupo de opciones de razonamiento. |
+| `reasoning.enabled` | `true` | Publica variants de razonamiento. `false` los desactiva, pero el plugin sigue leyendo `/props` para herramientas y contexto. |
+| `reasoning.cache` | `true` | Guarda niveles y capacidades, incluido el soporte de herramientas, en el almacenamiento persistente del plugin. |
+| `reasoning.levels` | `[]` | Niveles de reserva para modelos sin capacidades conocidas. |
+| `reasoning.models` | `{}` | Niveles de reserva por ID de modelo; tienen prioridad sobre `levels`. |
+| `reasoning.budgets` | `{}` | Presupuesto de tokens por nivel. Se envía como `reasoning_budget_tokens`. |
 
 Reinicia OpenCode y abre `/connect` → `llama.cpp`.
 
@@ -318,68 +348,9 @@ Solo se deben declarar niveles que la plantilla acepte. Un nivel no soportado ha
 
 ## Opciones
 
-Las opciones se declaran en el objeto del plugin dentro de `opencode.jsonc`. Todas son opcionales: si no se declara ninguna, se aplican los valores por defecto del código.
+La tabla de la sección «Instalación desde npm» resume todas las opciones y sus valores por defecto. Todas son opcionales: si se omiten, se aplican esos valores.
 
-| Campo | Predeterminado | Descripción |
-| --- | --- | --- |
-| `maxOutputTokens` | `32000` | Tope de salida solicitado por OpenCode. Se ajusta al contexto y a un `--n-predict` positivo. No es una capacidad máxima detectada del GGUF. |
-| `fallbackContext` | `131072` | Contexto aplicado solo cuando el modelo no declara `--ctx-size`, no ofrece contexto efectivo ni declara `context_length`. `0` desactiva el fallback. |
-| `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor entre `30` y `86400` (24 h) activa consultas periódicas. |
-| `reasoning` | ver abajo | Descubrimiento, caché y variants de razonamiento. |
-
-### Opciones de razonamiento
-
-| Campo | Predeterminado | Descripción |
-| --- | --- | --- |
-| `enabled` | `true` | Activa la publicación de variants de razonamiento. `false` desactiva los variants, pero el plugin sigue leyendo `/props` para herramientas y contexto. |
-| `cache` | `true` | Guarda niveles y capacidades, incluido el soporte de herramientas, en el almacenamiento persistente del plugin para reutilizarlos tras un reinicio. |
-| `levels` | `[]` | Niveles de reserva para modelos sin capacidades conocidas. |
-| `models` | `{}` | Niveles de reserva por ID de modelo; tienen prioridad sobre `levels`. |
-| `budgets` | `{}` | Presupuesto de tokens por nivel. Se envía como `reasoning_budget_tokens`. |
-
-`reasoning: false` es equivalente a `enabled: false`.
-
-Ejemplo completo:
-
-```jsonc
-"options": {
-  "maxOutputTokens": 65536,
-  "fallbackContext": 131072,
-  "refreshIntervalSeconds": 0,
-  "reasoning": {
-    "enabled": true,
-    "cache": true,
-    "levels": [],
-    "models": {
-      "spark-x2.6-4b": ["low", "high"]
-    },
-    "budgets": {
-      "low": 1024,
-      "high": 16384
-    }
-  }
-}
-```
-
-Si una opción no se declara en `opencode.jsonc`, se aplica su valor por defecto desde el código. Si se declara, su valor prevalece sobre el valor por defecto.
-
-Configuración mínima, sin opciones:
-
-```jsonc
-{
-  "plugins": ["@renderxor/opencode-llamacpp-v2@latest"]
-}
-```
-
-Ejemplo con todas las opciones:
-
-```jsonc
-"options": {
-  "maxOutputTokens": 65536,
-  "fallbackContext": 131072,
-  "refreshIntervalSeconds": 0
-}
-```
+`reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
 `fallbackContext` solo se usa cuando el servidor no declara `context_length`. Si algún modelo aún tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
 
@@ -600,3 +571,579 @@ MIT. Consulta el archivo `LICENSE`.
 - OpenCode V2, RPC: https://opencode.ai/docs/build/plugins/rpc/
 - Esquemas de OpenCode: https://github.com/anomalyco/opencode/tree/dev/packages/schema/src
 - llama.cpp, servidor: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+
+---
+
+# English
+
+[Español](#opencode-llamacpp-v2) | **English**
+
+Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode** and publishes its models in the OpenCode catalog.
+
+| Item | Value |
+| --- | --- |
+| npm package | `@renderxor/opencode-llamacpp-v2` |
+| Version | `1.2.0` |
+| Compatibility | OpenCode V2, plugin API `2.3.2` |
+| License | MIT |
+
+## What it is
+
+`opencode-llamacpp-v2` connects OpenCode to a llama.cpp server that runs multiple models through `llama-server`'s router mode. The plugin discovers the available models, reads their context and capabilities, and publishes them as a provider compatible with the OpenAI API.
+
+The plugin does not start or manage llama.cpp. It only reads the catalog exposed by the server and translates it into the OpenCode V2 data model.
+
+## Features
+
+- Adds the `llama.cpp` integration to `/connect`.
+- Asks for the server URL and API key.
+- Validates that the server is in router mode and reads `models_autoload` and `max_instances` from `GET /props`.
+- Discovers models with `GET /models` without loading them.
+- Reads the configured context from `--ctx-size`, `-c` or `-ctx`, or from `status.preset`.
+- Accepts an explicit context even when `--fit` is enabled.
+- Uses per-slot `n_ctx` and `total_slots` from `GET /props` for resident instances.
+- Uses `memory.effective.n_ctx` or `meta.n_ctx` when `/props` is unavailable.
+- Uses `memory.max.n_ctx` measured by the router when `--models-memory-margin` is active.
+- Uses the GGUF `context_length` when there is no explicit or effective context.
+- Applies a configurable fallback context only when the server declares neither a context nor `context_length`.
+- Maps input and output modalities, name and context to the OpenCode catalog.
+- Corrects modalities with `modalities` from `GET /props` for resident instances.
+- Advertises `capabilities.tools` from `supports_tools` and `supports_tool_calls`.
+- Publishes a configurable output limit, clamped to the context and to `--n-predict`.
+- Discovers reasoning levels from loaded or sleeping instances with `GET /props`.
+- Publishes those levels as OpenCode `variants` for the thinking effort selector.
+- Caches levels and capabilities, including tool support, per connection and model.
+- Refreshes the catalog when a model is selected and on the first token of a response.
+- Updates the catalog on startup, on connect or account switch, and with `/llamacpp-refresh`.
+- Reloads the router sources with `GET /models?reload=1` when running `/llamacpp-refresh`.
+- Keeps the last valid inventory for the same connection during temporary failures.
+- Avoids mixing inventories from different connections after switching accounts.
+- Shows a TUI notice when `/llamacpp-refresh` runs.
+- Listens to `GET /models/sse` and shows load or download progress in the TUI.
+
+## How it works
+
+```text
+/connect
+   │
+   ▼
+llama.cpp integration
+   │  URL + API key
+   ▼
+GET /models from the llama.cpp router
+   │
+   ▼
+Model, context and capability normalization
+   │
+   ▼
+OpenCode V2 catalog
+```
+
+The plugin registers:
+
+- an API-key authentication integration;
+- a provider compatible with `@opencode/ai/providers/openai-compatible`, with ID `llama.cpp`;
+- the discovered models and their limits;
+- the discovered or cached reasoning variants;
+- the `/llamacpp-refresh` command;
+- an RPC contract for sending notices to the TUI.
+
+## Requirements
+
+- OpenCode V2 with the `2.3.x` plugin API.
+- A llama.cpp server in router mode that exposes `GET /models`.
+- Network access from OpenCode to the llama.cpp server.
+- Node.js and npm for the manual installation.
+
+The llama.cpp server can be started with `--models-dir`, `--models-preset`, or both. If authentication is used, `--api-key` must be configured.
+
+## Installing from npm
+
+The recommended installation is through the OpenCode CLI.
+
+### Windows
+
+```powershell
+opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
+```
+
+### Linux
+
+```bash
+opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
+```
+
+Then add the plugin to `opencode.jsonc`. **No options are required**: every option is optional and the code defaults apply when omitted. The minimal configuration is just the package:
+
+```jsonc
+{
+  "plugins": ["@renderxor/opencode-llamacpp-v2@latest"]
+}
+```
+
+Full example with every available option:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@renderxor/opencode-llamacpp-v2@latest",
+      "options": {
+        "maxOutputTokens": 32000,
+        "fallbackContext": 131072,
+        "refreshIntervalSeconds": 0,
+        "reasoning": {
+          "enabled": true,
+          "cache": true,
+          "levels": [],
+          "models": {},
+          "budgets": {}
+        }
+      }
+    }
+  ]
+}
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `maxOutputTokens` | `32000` | Output limit requested by OpenCode. It is clamped to the context and to a positive `--n-predict`. It is not a maximum capability detected from the GGUF. |
+| `fallbackContext` | `131072` | Context applied only when the model declares no `--ctx-size`, provides no effective context and declares no `context_length`. `0` disables the fallback. |
+| `refreshIntervalSeconds` | `0` | `0` disables periodic refreshes. A value between `30` and `86400` (24 h) enables periodic queries. |
+| `reasoning` | see the fields below | Reasoning options group. |
+| `reasoning.enabled` | `true` | Publishes reasoning variants. `false` disables them, but the plugin still reads `/props` for tools and context. |
+| `reasoning.cache` | `true` | Stores levels and capabilities, including tool support, in the plugin's persistent storage. |
+| `reasoning.levels` | `[]` | Fallback levels for models without known capabilities. |
+| `reasoning.models` | `{}` | Fallback levels per model ID; they take priority over `levels`. |
+| `reasoning.budgets` | `{}` | Token budget per level. It is sent as `reasoning_budget_tokens`. |
+
+Restart OpenCode and open `/connect` → `llama.cpp`.
+
+## Manual installation
+
+The manual installation is useful for development, testing, or environments without npm access.
+
+The directory must contain `index.js`, `rpc.js`, `tui.js`, `lib/` and `package.json`; dependencies are installed with npm in the next step.
+
+### Windows
+
+1. Copy the package contents to:
+
+   ```text
+   %USERPROFILE%\.config\opencode\extensions\opencode-llamacpp-v2
+   ```
+
+2. Install the dependency:
+
+   ```powershell
+   cd "$env:USERPROFILE\.config\opencode\extensions\opencode-llamacpp-v2"
+   npm install --omit=dev
+   ```
+
+3. Add the plugin to `opencode.jsonc`:
+
+   ```jsonc
+   {
+     "plugins": [
+       {
+         "package": "./extensions/opencode-llamacpp-v2",
+         "options": {
+           "maxOutputTokens": 32000,
+           "fallbackContext": 131072
+         }
+       }
+     ]
+   }
+   ```
+
+### Linux
+
+1. Copy the package contents to:
+
+   ```text
+   ~/.config/opencode/extensions/opencode-llamacpp-v2
+   ```
+
+2. Install the dependency:
+
+   ```bash
+   cd ~/.config/opencode/extensions/opencode-llamacpp-v2
+   npm install --omit=dev
+   ```
+
+3. Add the plugin to `opencode.jsonc`:
+
+   ```jsonc
+   {
+     "plugins": [
+       {
+         "package": "./extensions/opencode-llamacpp-v2",
+         "options": {
+           "maxOutputTokens": 32000,
+           "fallbackContext": 131072
+         }
+       }
+     ]
+   }
+   ```
+
+The package uses `@opencode/plugin` **2.3.2**. Compatibility must be verified with other OpenCode V2 versions.
+
+## Connection
+
+1. Open `/connect` in OpenCode.
+2. Select `llama.cpp`.
+3. Enter the server URL.
+
+The URL may include or omit the `/v1` suffix:
+
+```text
+http://127.0.0.1:8080/v1
+http://127.0.0.1:8080
+```
+
+Replace `127.0.0.1:8080` with the server address and port. If the server is behind a proxy with a path prefix, include that prefix in the URL.
+
+4. Enter the API key configured in llama.cpp through `--api-key`.
+5. Confirm the connection.
+
+The models will appear in the OpenCode model selector. To force an update after changing presets:
+
+```text
+/llamacpp-refresh
+```
+
+## Usage
+
+- The model selector shows the models published by the router.
+- Each model keeps the configured context or the effective context of the instance.
+- `/llamacpp-refresh` queries `/models?reload=1`, reloads the router sources and updates the catalog.
+- If the server stops responding temporarily, the last valid inventory for the same connection is kept.
+- When the account or connection changes, the previous inventory is no longer shown.
+
+## Load progress
+
+While the router loads a model, the plugin listens to `GET /models/sse` and shows the model, the stage and a percentage bar in the TUI footer. It also shows download progress.
+
+```text
+qwen3.5-4b-mtp text_model ███░░░░░░░ 25%
+```
+
+- Works with loads started by OpenCode, by the WebUI, or with `POST /models/load`.
+- The percentage is split across stages: `text_model`, `spec_model` and `mmproj_model`.
+- Downloads aggregate `done/total` from every file.
+- If the router does not expose `/models/sse`, the bar is disabled and the rest of the plugin keeps working.
+- Requires a llama.cpp build that emits `progress` in `status_change`; `b12631` does.
+
+## Thinking effort
+
+OpenCode V2 calls reasoning levels **variants**. They are selected with the variants dialog, with `Ctrl+T`, or with `provider/model#level`.
+
+The plugin publishes one variant per level confirmed by llama.cpp. For example, a template may offer:
+
+```text
+none, minimal, low, medium, high, max
+```
+
+Each variant sends `reasoning_effort` in the request. If a budget is configured, it also adds `reasoning_budget_tokens`.
+
+### Models without levels: thinking budget
+
+Some templates do not offer effort levels but do allow thinking to be enabled with `enable_thinking`. In that case the plugin mirrors the llama.cpp WebUI: it uses token budgets.
+
+| Variant | What it sends |
+| --- | --- |
+| `none` | `enable_thinking: false` |
+| `low` | `enable_thinking: true` + `reasoning_budget_tokens: 512` |
+| `medium` | `enable_thinking: true` + `reasoning_budget_tokens: 2048` |
+| `high` | `enable_thinking: true` + `reasoning_budget_tokens: 8192` |
+| `max` | `enable_thinking: true`, no budget |
+
+This is the case, for example, of `qwen3.5-4b-mtp`:
+
+```json
+{
+  "supports_reasoning_effort": false,
+  "reasoning_effort_levels": []
+}
+```
+
+The budget does not truncate the response: when thinking reaches the limit, llama.cpp forces the end-of-thinking tag and continues with the normal response.
+
+`max` leaves the server budget untouched. If the server was started with a finite `--reasoning-budget`, `max` inherits that value; for a truly unlimited budget, start llama.cpp with `--reasoning-budget -1` (the default).
+
+Budgets can be overridden with `reasoning.budgets`, and they also apply to real effort levels when configured.
+
+### How levels are discovered
+
+1. After reading `GET /models`, the plugin looks for instances with `status.value = "loaded"` or `"sleeping"`.
+2. For each one it queries `GET /props?model=<id>&autoload=false`.
+3. It reads `chat_template_caps.reasoning_effort_levels` and discards `reasoning_effort_rejected`.
+4. It publishes the levels as variants and stores them in the plugin cache.
+
+`autoload=false` is required: without it, the router would load a model just to read its capabilities.
+
+### When it updates
+
+- On startup and on every `/llamacpp-refresh`.
+- When a llama.cpp model is selected (`session.model.selected`).
+- On the first token of a llama.cpp response (`session.step.first-token`).
+
+The cache persists across OpenCode restarts. A sleeping model keeps its variants; if the instance is still alive, `/props` confirms or corrects the levels. A non-resident model (`unloaded`) uses the cache until it becomes resident again.
+
+### Budgets
+
+Models without levels already use default budgets (`low=512`, `medium=2048`, `high=8192`). You can override them:
+
+```jsonc
+"reasoning": {
+  "budgets": {
+    "low": 1024,
+    "medium": 4096,
+    "high": 16384
+  }
+}
+```
+
+`reasoning_effort` is a hint for the Jinja template, not a hard limit. To enforce a limit, use a budget.
+
+### Fallback levels
+
+If a model has never been loaded and there is no cache, the plugin does not invent levels. You can declare them manually:
+
+```jsonc
+"reasoning": {
+  "levels": ["low", "medium", "high"],
+  "models": {
+    "spark-x2.6-4b": ["low", "high"]
+  }
+}
+```
+
+Only declare levels that the template accepts. An unsupported level makes llama.cpp respond with HTTP 500.
+
+## Options
+
+The table in "Installing from npm" summarizes every option and its default. All options are optional: when omitted, those values apply.
+
+`reasoning: false` is equivalent to `reasoning.enabled: false`: it disables variant publishing, but the plugin still reads `/props` for tools and context.
+
+`fallbackContext` is only used when the server declares no `context_length`. If any model still has less real context, reduce it or declare `--ctx-size` in its preset.
+
+## Model discovery
+
+For each `GET /models` entry, the plugin applies these rules:
+
+- **Explicit context**: `--ctx-size`, `-c` or `-ctx` in `status.args`, or `ctx-size` in `status.preset`.
+- **`/props` context**: `default_generation_settings.n_ctx` from the resident instance; it is already a per-slot context.
+- **Effective context**: `memory.effective.n_ctx` or `meta.n_ctx` if `/props` does not respond.
+- **Measured context**: `memory.max.n_ctx` when the router has measured the model with `--models-memory-margin`; it is a total context.
+- **Trained context**: `context_length` from the GGUF when there is no explicit, effective, measured or `/props` context. It is the value llama.cpp uses when `--ctx-size` is `0` or omitted.
+- **Fallback**: `fallbackContext` only when none of the previous sources exists.
+- **Slots**: `total_slots` from `/props` for resident instances; otherwise `--parallel`/`-np` or `parallel` from the preset.
+- **Modalities**: `architecture.input_modalities` and `architecture.output_modalities`, corrected with `modalities` from `/props` (`vision`, `audio`, `video`). The router only sees `video` on loaded instances; a non-resident model may not advertise it until it is loaded.
+- **Output**: only models with text output are published.
+- **State**: models that are downloading, incomplete, or whose last load failed are skipped.
+- **Tools**: `capabilities.tools` is `false` if `chat_template_caps.supports_tools` or `supports_tool_calls` is `false`. When there is no data, it advertises `true`.
+- **Reasoning**: if the instance is loaded or sleeping, its levels are read from `chat_template_caps`; otherwise the plugin cache is used.
+- **Variants**: each level is published as a variant with `settings.reasoningEffort`.
+- **Budget**: if there are no levels but the template uses `enable_thinking`, `none/low/medium/high/max` are published with budgets 512/2048/8192.
+- **Budgets**: if the level has a budget, the variant adds `body.reasoning_budget_tokens`.
+- **Date**: `created` is ignored, because in the router it represents the request time, not the model publication date.
+
+The explicit context, the total effective context, the measured context and the fallback are divided across slots when `--parallel` is greater than 1 and the KV cache is not unified. Per-slot contexts (`/props`, `meta.n_ctx`, `context_length`) are not divided. `context_length` is a GGUF bound: if `--fit` reduces the context at load time, `/props` publishes the real value on the next refresh.
+
+## TUI notice
+
+`/llamacpp-refresh` uses an RPC contract (`rpc.js`) and a TUI part (`tui.js`). The server emits a `toast` event with the refresh result and the TUI turns it into a notice through `ui.toast.show`.
+
+The notice is only shown when the command is run manually. It does not appear on startup, credential changes or periodic refreshes. In headless mode or without a TUI, the result only goes to the server log.
+
+## Diagnostics
+
+### Checking the server role
+
+```bash
+curl -s http://127.0.0.1:8080/props | jq '.role'
+```
+
+It must return:
+
+```text
+"router"
+```
+
+The plugin queries this endpoint on connect and rejects a server that is not in router mode. It also requires every `/models` entry to include `status`. A single-model `llama-server` has no `role`, `/models` does not describe states, and the plugin rejects it with an explicit error.
+
+### Checking the catalog
+
+Add `?reload=1` if you have just copied new models to `--models-dir` or changed the presets:
+
+```bash
+curl -s "http://127.0.0.1:8080/models?reload=1" | jq '.data[].id'
+```
+
+Windows:
+
+```powershell
+$url = "http://127.0.0.1:8080"
+$key = Read-Host "llama.cpp API key"
+$headers = if ($key) { @{ Authorization = "Bearer $key" } } else { @{} }
+$r = Invoke-RestMethod -Uri "$url/models" -Headers $headers
+$r.data | Select-Object id, @{N="Ctx";E={$_.status.args -join ' '}} | Select-Object -First 5
+```
+
+Linux:
+
+```bash
+curl -s \
+  -H "Authorization: Bearer $LLAMA_API_KEY" \
+  http://127.0.0.1:8080/models \
+  | jq '.data[] | {id, status: .status.value, args: .status.args}'
+```
+
+The server must return a JSON object with the `{ "data": [...] }` structure.
+
+### Checking reasoning levels
+
+With the model loaded or sleeping:
+
+```bash
+curl -s \
+  -H "Authorization: Bearer $LLAMA_API_KEY" \
+  "http://127.0.0.1:8080/props?model=MODEL&autoload=false" \
+  | jq '.chat_template_caps'
+```
+
+It must return, among other fields:
+
+```json
+{
+  "supports_reasoning_effort": true,
+  "reasoning_effort_levels": ["none", "low", "medium", "high"],
+  "reasoning_effort_rejected": []
+}
+```
+
+If `supports_reasoning_effort` is `false` or the list is empty, the template does not offer effort levels. If it also uses `enable_thinking`, the plugin publishes `none/low/medium/high/max` with thinking budgets.
+
+### Common issues
+
+| Symptom | Check |
+| --- | --- |
+| `llama.cpp` does not appear in `/connect` | Verify that the plugin is loaded with `opencode plugin list` and that OpenCode was restarted. |
+| No models appear | Check `GET /props` (`role: "router"`), that `/models` returns `data` with `status` per model, and that the models declare `context_length` or a configured context. |
+| HTTP 404 on `/models` | The server is not in router mode; start `llama-server` with `--models-dir` or `--models-preset`. |
+| Authentication error | Check the API key and the server's `--api-key` flag. |
+| Wrong context | Check `--ctx-size`, `--parallel`, `--kv-unified`, `context_length` and `fallbackContext`. |
+| Agent mode does not use tools | Check `chat_template_caps.supports_tools` and `supports_tool_calls` in `/props`; if they are `false`, the plugin publishes the model without tools. |
+| The `/llamacpp-refresh` notice is not shown | The notice requires the TUI part and an active TUI connection. In headless mode it only goes to the log. |
+| The variants selector does not appear | Load the model and run `/llamacpp-refresh`; check `chat_template_caps` in `/props`. The template may not offer effort levels. |
+
+The plugin logs errors with the `[opencode-llamacpp-v2]` prefix in the server log.
+
+## Tests
+
+From the plugin directory:
+
+```bash
+npm test
+```
+
+The tests cover:
+
+- context extraction with `--fit` enabled or absent;
+- trained context (`context_length`), measured context (`memory.max.n_ctx`) and per-slot context from `/props`;
+- configurable fallback context;
+- default option resolution and overrides;
+- unavailable models;
+- argument variants;
+- output limits;
+- modalities, including `/props` corrections;
+- tool detection from `supports_tools` and `supports_tool_calls`;
+- router role validation, catalog with per-model `status`, and source reload with `?reload=1`;
+- load and download progress: SSE parser, stage aggregation and the TUI bar;
+- reasoning levels, thinking budgets and template fingerprints;
+- persistent cache for non-resident models;
+- refresh on the first token of a response;
+- RPC/TUI contract for the notice;
+- registration contract with a simulated OpenCode host.
+
+They do not replace an end-to-end validation in a real OpenCode installation.
+
+### E2E test against a real router
+
+From a repository checkout (the script is not included in the npm package) and with a running router:
+
+```bash
+LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs
+LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs --reload
+LLAMA_URL=http://127.0.0.1:8080 node scripts/e2e-router.mjs --chat qwen3.5-4b-mtp
+```
+
+- Without flags: validates `/props`, the router role, `/models`, and the mapping of context, modalities, tools and variants.
+- `--reload`: tests `/models?reload=1`.
+- `--chat <model>`: sends a real request with a tool and requires the model to return `tool_calls`.
+- `LLAMA_API_KEY` adds an `Authorization: Bearer` header if the router uses `--api-key`.
+
+The script imports the same helpers as the plugin and does not need OpenCode. It does not replace a full OpenCode session with `/connect` and model selection.
+
+## Project structure
+
+```text
+.
+├── index.js          # Server plugin: integration, provider and command
+├── lib/
+│   ├── options.js    # Defaults and option resolution
+│   ├── progress.js   # Load and download progress parsing and formatting
+│   ├── reasoning.js  # Capabilities, variants, fingerprints and reasoning cache
+│   ├── router.js     # Model discovery and normalization
+│   └── sse.js        # Router Server-Sent Events parser
+├── rpc.js            # RPC contract for TUI notices and progress
+├── tui.js            # TUI part: toasts, progress bar and subscriptions
+├── test/             # Unit and contract tests
+├── scripts/
+│   └── e2e-router.mjs # Manual test against a real llama.cpp router
+├── package.json
+├── LICENSE
+└── README.md
+```
+
+The npm package only publishes `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.md`, `LICENSE` and `package.json`. The `test/` and `scripts/` directories are development-only and are not included.
+
+## Compatibility and limitations
+
+- Compatible with OpenCode V2 and the `2.3.2` plugin API.
+- It does not parse Jinja templates itself: it relies on `chat_template_caps` from llama.cpp.
+- Reasoning levels depend on the template. Many models only allow thinking to be enabled or disabled, not effort selection; in those cases `none/low/medium/high/max` are offered with token budgets, like the llama.cpp WebUI.
+- The first message after selecting a model uses the server's default effort; variants appear after the model loads.
+- A manually declared level that the template does not accept produces HTTP 500.
+- If the GGUF or the template changes at the same path, the cache may be stale until the next load. Use `/llamacpp-refresh` to revalidate it.
+- It detects whether the template declares tool support, but it does not verify actual tool calling.
+- For non-resident models, dividing a total context across slots depends on `--parallel` and `--kv-unified` being present in `status.args` or the preset; for resident models, `total_slots` and `n_ctx` from `/props` are used.
+- `context_length` is the GGUF trained context. It may be larger than what `--fit` allows; when the model loads, `/props` publishes the real context on the next refresh.
+- It is not a plugin for llama-swap.
+- It is not compatible with a single-model `llama-server`: it requires router mode and a catalog with per-model `status`.
+- OpenCode V2 API changes may require a plugin update.
+- Avoid running two plugins that modify the same provider and model catalog.
+- The plugin publishes the provider with ID `llama.cpp`. If another provider with that ID already exists, the user must remove or rename it to avoid collisions; the plugin does not resolve that conflict.
+- The llama.cpp server may reject a model even if its preset declares a fixed `--ctx-size`.
+
+## Security
+
+- OpenCode stores the credentials; the plugin does not write keys to its own files.
+- Plain HTTP does not encrypt traffic: the API key travels in the request. Use HTTPS or a proxy on untrusted networks.
+- The llama.cpp server should be protected with `--api-key` if it is not limited to localhost.
+- Do not include credentials in `opencode.jsonc` or in the repository.
+
+## License
+
+MIT. See the `LICENSE` file.
+
+## Sources
+
+- OpenCode V2, server plugins: https://opencode.ai/docs/build/plugins/server/
+- OpenCode V2, TUI plugins: https://opencode.ai/docs/build/plugins/cli/
+- OpenCode V2, RPC: https://opencode.ai/docs/build/plugins/rpc/
+- OpenCode schemas: https://github.com/anomalyco/opencode/tree/dev/packages/schema/src
+- llama.cpp, server: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
