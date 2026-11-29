@@ -1,0 +1,147 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openOptionsMenu, toggleLevel, parseBudget } from '../lib/options-menu.js';
+
+function baseSnapshot() {
+  return {
+    config: {
+      maxOutputTokens: 32000,
+      fallbackContext: 0,
+      refreshIntervalSeconds: 0,
+      reasoning: { enabled: true, cache: true, levels: [], models: {}, budgets: {} },
+    },
+    overrides: {},
+    effective: {
+      maxOutputTokens: 32000,
+      fallbackContext: 0,
+      refreshIntervalSeconds: 0,
+      reasoning: { enabled: true, cache: true, levels: [], models: {}, budgets: {} },
+    },
+    defaults: {
+      maxOutputTokens: 32000,
+      fallbackContext: 0,
+      refreshIntervalSeconds: 0,
+      reasoning: { enabled: true, cache: true, levels: [], models: {}, budgets: {} },
+    },
+  };
+}
+
+function scripted(script) {
+  const calls = [];
+  let index = 0;
+  const next = async (kind, options) => {
+    calls.push({ kind, options });
+    const value = script[index];
+    index++;
+    return value;
+  };
+  return {
+    calls,
+    select: options => next('select', options),
+    prompt: options => next('prompt', options),
+    alert: async options => { calls.push({ kind: 'alert', options }); },
+  };
+}
+
+function harness(script, { snapshot = baseSnapshot(), rejectGet = false } = {}) {
+  const dialog = scripted(script);
+  const updates = [];
+  const resets = [];
+  const toasts = [];
+  let current = snapshot;
+  const rpc = {
+    getOptions: async () => {
+      if (rejectGet) throw new Error('sin conexión');
+      return current;
+    },
+    updateOptions: async input => {
+      updates.push(input);
+      current = { ...current, effective: input.options };
+      return current;
+    },
+    resetOptions: async () => {
+      resets.push(true);
+      current = snapshot;
+      return current;
+    },
+  };
+  return { dialog, updates, resets, toasts, rpc };
+}
+
+function menu(harnessed) {
+  return openOptionsMenu({
+    rpc: harnessed.rpc,
+    dialog: harnessed.dialog,
+    toast: { show: options => harnessed.toasts.push(options) },
+    models: async () => [{ id: 'm1', name: 'Modelo 1' }],
+  });
+}
+
+test('toggleLevel añade y quita sin duplicar', () => {
+  assert.deepEqual(toggleLevel(['low'], 'high'), ['low', 'high']);
+  assert.deepEqual(toggleLevel(['low', 'high'], 'low'), ['high']);
+  assert.deepEqual(toggleLevel(['low'], 'low'), []);
+});
+
+test('parseBudget distingue vacío, válido e inválido', () => {
+  assert.equal(parseBudget(''), null);
+  assert.equal(parseBudget('  '), null);
+  assert.equal(parseBudget('4096'), 4096);
+  assert.equal(parseBudget('0'), undefined);
+  assert.equal(parseBudget('abc'), undefined);
+  assert.equal(parseBudget('1.5'), undefined);
+});
+
+test('editar maxOutputTokens envía el cambio', async () => {
+  const harnessed = harness(['maxOutputTokens', '4096', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 1);
+  assert.equal(harnessed.updates[0].options.maxOutputTokens, 4096);
+  assert.equal(harnessed.toasts[0].variant, 'success');
+});
+
+test('un número inválido no llama a updateOptions', async () => {
+  const harnessed = harness(['maxOutputTokens', 'abc', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 0);
+  assert.equal(harnessed.dialog.calls.filter(call => call.kind === 'alert').length, 1);
+});
+
+test('Restablecer llama a resetOptions', async () => {
+  const harnessed = harness(['reset', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.resets.length, 1);
+  assert.equal(harnessed.toasts[0].message, 'Opciones restablecidas');
+});
+
+test('servidor caído muestra error y no lanza', async () => {
+  const harnessed = harness([], { rejectGet: true });
+  await assert.doesNotReject(menu(harnessed));
+  assert.equal(harnessed.toasts.length, 1);
+  assert.equal(harnessed.toasts[0].variant, 'error');
+});
+
+test('limpiar los niveles envía un array vacío explícito', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.reasoning.levels = ['low'];
+  const harnessed = harness(['reasoning.levels', 'level:low', '__done', undefined], { snapshot });
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 1);
+  assert.deepEqual(harnessed.updates[0].options.reasoning.levels, []);
+});
+
+test('editar un booleano aplica el cambio', async () => {
+  const harnessed = harness(['reasoning.enabled', 'off', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 1);
+  assert.equal(harnessed.updates[0].options.reasoning.enabled, false);
+});
+
+test('editar presupuestos guarda los tokens', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.reasoning.levels = ['high'];
+  const harnessed = harness(['reasoning.budgets', 'high', '2048', undefined], { snapshot });
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 1);
+  assert.equal(harnessed.updates[0].options.reasoning.budgets.high, 2048);
+});
