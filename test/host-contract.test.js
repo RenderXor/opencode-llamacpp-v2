@@ -244,6 +244,10 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.deepEqual(initial.overrides,{});
     assert.equal(initial.defaults.maxOutputTokens,32000);
 
+    const invalidUpdate=handlers.updateOptions({});
+    assert.equal(typeof invalidUpdate?.then,'function','los handlers RPC siempre devuelven una promesa');
+    await invalidUpdate;
+
     const reloadsBeforeUpdate=provider.reloads;
     const updated=await handlers.updateOptions({
       options:{...initial.effective,maxOutputTokens:4096,reasoning:{...initial.effective.reasoning,enabled:false}},
@@ -267,6 +271,28 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     ]);
     assert.equal((await handlers.getOptions({})).effective.maxOutputTokens,1024);
     assert.deepEqual(storage.data.get(key),{version:1,values:{maxOutputTokens:1024}});
+    assert.equal(provider.last.models[0].limit.output,1024,'el catálogo final es el de la última llamada');
+
+    const realRemove=storage.remove;
+    storage.remove=async()=>{ throw new Error('disk'); };
+    await assert.rejects(handlers.resetOptions({}),'un borrado fallido no puede fingir éxito');
+    assert.equal((await handlers.getOptions({})).effective.maxOutputTokens,1024);
+    storage.remove=realRemove;
+
+    const realSet=storage.set;
+    storage.set=async(keyName,value)=>{
+      if(keyName===key) throw new Error('disk');
+      return realSet(keyName,value);
+    };
+    await assert.rejects(handlers.updateOptions({
+      options:{...(await handlers.getOptions({})).effective,maxOutputTokens:777},
+    }));
+    storage.set=realSet;
+    assert.equal((await handlers.getOptions({})).effective.maxOutputTokens,1024,'un guardado fallido no cambia el estado');
+
+    const finalReset=await handlers.resetOptions({});
+    assert.deepEqual(finalReset.overrides,{});
+    assert.equal(storage.data.has(key),false);
 
     globalThis.fetch=async()=>({ok:false,status:500,json:async()=>({})});
     await commands[0].execute();

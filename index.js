@@ -6,7 +6,7 @@ import { parseProgressEvent } from './lib/progress.js';
 import { readSSE } from './lib/sse.js';
 import {
   pluginOptions, mergeOptions, editableOptions, overridesFrom, sanitizeOverrides,
-  encodeOverrides, decodeOverrides, optionsKey,
+  encodeOverrides, decodeOverrides, locationKey, sanitizeEditable,
 } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
@@ -140,7 +140,7 @@ export default Plugin.define({
   async setup(ctx) {
     const configOptions = ctx.options ?? {};
     const configEditable = editableOptions(pluginOptions(configOptions));
-    const storageKey = optionsKey(ctx.location?.directory);
+    const storageKey = locationKey(ctx.location);
     let overrides = {};
     if (ctx.storage) {
       try {
@@ -233,7 +233,8 @@ export default Plugin.define({
     }
 
     async function saveOptions(editable) {
-      const patch = overridesFrom(configEditable, editableOptions(pluginOptions(editable)));
+      const next = sanitizeEditable(editable, configEditable);
+      const patch = overridesFrom(configEditable, editableOptions(pluginOptions(next)));
       if (ctx.storage) await ctx.storage.set(storageKey, encodeOverrides(patch));
       state.overrides = patch;
       state.options = pluginOptions(mergeOptions(configOptions, patch));
@@ -244,11 +245,7 @@ export default Plugin.define({
 
     async function clearOptions() {
       if (ctx.storage && typeof ctx.storage.remove === 'function') {
-        try {
-          await ctx.storage.remove(storageKey);
-        } catch (error) {
-          console.warn(`[opencode-llamacpp-v2] No se pudieron borrar las opciones guardadas: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        await ctx.storage.remove(storageKey);
       }
       state.overrides = {};
       state.options = pluginOptions(configOptions);
@@ -259,7 +256,7 @@ export default Plugin.define({
 
     const rpc = await ctx.rpc.register(LlamacppRouter, {
       getOptions: async () => optionsSnapshot(),
-      updateOptions: input => {
+      updateOptions: async input => {
         const next = input?.options;
         if (!next || typeof next !== 'object') return optionsSnapshot();
         return queueOptions(() => saveOptions(next));

@@ -97,7 +97,7 @@ test('editar maxOutputTokens envía el cambio', async () => {
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
   assert.equal(harnessed.updates[0].options.maxOutputTokens, 4096);
-  assert.equal(harnessed.toasts[0].variant, 'success');
+  assert.equal(harnessed.toasts.at(-1).variant, 'success');
 });
 
 test('un número inválido no llama a updateOptions', async () => {
@@ -148,6 +148,45 @@ test('cambiar los niveles de un modelo los guarda', async () => {
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
   assert.deepEqual(harnessed.updates[0].options.reasoning.models, { m1: ['high'] });
+});
+
+test('un prompt vacío cancela sin alertar', async () => {
+  const harnessed = harness(['maxOutputTokens', '', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 0);
+  assert.equal(harnessed.dialog.calls.filter(call => call.kind === 'alert').length, 0);
+});
+
+test('limpiar un modelo restaura el valor de opencode.json', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.config.reasoning.models = { m1: ['high'] };
+  snapshot.effective.reasoning.models = { m1: ['low'] };
+  const harnessed = harness(['reasoning.models', 'm1', 'level:low', '__done', undefined], { snapshot });
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 1);
+  assert.deepEqual(harnessed.updates[0].options.reasoning.models, { m1: ['high'] });
+});
+
+test('sin listado de modelos ofrece los de la config', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.config.reasoning.models = { legacy: ['high'] };
+  const harnessed = harness(['reasoning.models', 'legacy', '__done', undefined], { snapshot });
+  await openOptionsMenu({
+    rpc: harnessed.rpc,
+    dialog: harnessed.dialog,
+    toast: { show: options => harnessed.toasts.push(options) },
+    models: async () => { throw new Error('sin modelos'); },
+  });
+  const select = harnessed.dialog.calls.find(call => call.kind === 'select' && call.options.title === 'Niveles por modelo');
+  assert.ok(select);
+  assert.deepEqual(select.options.options.map(option => option.value), ['legacy']);
+});
+
+test('avisa mientras aplica', async () => {
+  const harnessed = harness(['maxOutputTokens', '4096', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.toasts[0].message, 'Aplicando opciones…');
+  assert.equal(harnessed.toasts[1].variant, 'success');
 });
 
 test('editar presupuestos guarda los tokens', async () => {

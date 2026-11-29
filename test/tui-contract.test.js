@@ -149,3 +149,37 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     await unlink(tmp).catch(()=>{});
   }
 });
+
+test('el comando sobrevive si el host no tiene toast y el RPC falla', async () => {
+  const source=await readFile(join(root,'tui.js'),'utf8');
+  const altered=source
+    .replace("from '@opencode/plugin/tui'", "from './test/mock-tui.js'")
+    .replace("from './rpc.js'", "from './test/mock-rpc.js'")
+    .replace("from '@opentui/solid/jsx-runtime'", "from './test/mock-opentui-jsx.js'");
+  const tmp=join(root,`__mock_tui_guard_${process.pid}.mjs`);
+  await writeFile(tmp,altered);
+  let cleanup=null;
+  try {
+    const mod=await import(pathToFileURL(tmp).href);
+    const layers=[];
+    const context={
+      client:{rpc:()=>{throw new Error('sin servidor')}},
+      data:{on:()=>()=>{}},
+      storage:{memory:(key,{initial})=>{
+        const state={...initial};
+        return [state,mutation=>mutation(state)];
+      }},
+      theme:{text:{base:'white'}},
+      keymap:{layer:factory=>{layers.push(factory());}},
+      ui:{
+        dialog:{select:async()=>undefined,prompt:async()=>undefined,alert:async()=>{}},
+        slot:()=>()=>{},
+      },
+    };
+    cleanup=await mod.default.setup(context);
+    await assert.doesNotReject(layers[0].commands[0].run());
+  } finally {
+    if(cleanup) await cleanup();
+    await unlink(tmp).catch(()=>{});
+  }
+});

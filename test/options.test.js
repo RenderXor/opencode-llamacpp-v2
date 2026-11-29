@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   pluginOptions, DEFAULT_OUTPUT, MAX_REFRESH_SECONDS, MIN_REFRESH_SECONDS, OPTIONS_VERSION,
   mergeOptions, editableOptions, overridesFrom, sanitizeOverrides, encodeOverrides, decodeOverrides, optionsKey,
+  locationKey, sanitizeEditable,
 } from '../lib/options.js';
 import { DEFAULT_CONTEXT } from '../lib/router.js';
 
@@ -181,4 +182,32 @@ test('optionsKey normaliza separadores y es estable', () => {
   assert.equal(optionsKey('C:\\repo\\'), optionsKey('C:/repo'));
   assert.equal(optionsKey(undefined), optionsKey(''));
   assert.notEqual(optionsKey('C:/a'), optionsKey('C:/b'));
+});
+
+test('locationKey prefiere el proyecto canónico', () => {
+  assert.equal(locationKey({ directory: 'C:/repo/sub', project: { canonical: 'C:/repo' } }), optionsKey('C:/repo'));
+  assert.equal(locationKey({ directory: 'C:/repo' }), optionsKey('C:/repo'));
+  assert.equal(locationKey(undefined), optionsKey(''));
+});
+
+test('sanitizeEditable ignora escalares inválidos', () => {
+  const base = editableOptions(pluginOptions({
+    maxOutputTokens: 1000,
+    fallbackContext: 0,
+    refreshIntervalSeconds: 60,
+  }));
+  const next = sanitizeEditable({
+    ...base,
+    maxOutputTokens: 0,
+    fallbackContext: -1,
+    refreshIntervalSeconds: 5,
+  }, base);
+  assert.equal(next.maxOutputTokens, 1000);
+  assert.equal(next.fallbackContext, 0);
+  assert.equal(next.refreshIntervalSeconds, 60);
+  assert.deepEqual(next.reasoning, base.reasoning);
+
+  const valid = sanitizeEditable({ ...base, maxOutputTokens: 2000, refreshIntervalSeconds: 0 }, base);
+  assert.equal(valid.maxOutputTokens, 2000);
+  assert.equal(valid.refreshIntervalSeconds, 0);
 });

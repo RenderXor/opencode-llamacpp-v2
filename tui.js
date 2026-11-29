@@ -25,7 +25,6 @@ export default Plugin.define({
 
     let unsubscribe = () => {};
     let disposeSlot = () => {};
-    let disposeCommand = () => {};
     let stopServerEvents = () => {};
     let hideTimer;
     let closed = false;
@@ -116,7 +115,7 @@ export default Plugin.define({
           models: listModels,
         });
       } catch (error) {
-        context.ui.toast.show({
+        context.ui.toast?.show?.({
           title: 'llama.cpp',
           message: `No se pudieron abrir las opciones: ${error instanceof Error ? error.message : String(error)}`,
           variant: 'error',
@@ -127,7 +126,7 @@ export default Plugin.define({
 
     try {
       if (typeof context.keymap?.layer === 'function' && context.ui?.dialog) {
-        const registration = context.keymap.layer(() => ({
+        context.keymap.layer(() => ({
           mode: 'global',
           priority: 10,
           commands: [{
@@ -140,7 +139,6 @@ export default Plugin.define({
             run: () => openOptions(),
           }],
         }));
-        if (typeof registration === 'function') disposeCommand = registration;
       }
     } catch (error) {
       console.warn(`[opencode-llamacpp-v2] No se pudo registrar /llamacpp-options: ${error instanceof Error ? error.message : String(error)}`);
@@ -194,7 +192,6 @@ export default Plugin.define({
         hideTimer = undefined;
       }
       try { disposeSlot(); } catch { /* Optional slot. */ }
-      try { disposeCommand(); } catch { /* Optional command layer. */ }
       try { stopServerEvents(); } catch { /* Optional listener. */ }
       try { unsubscribe(); } catch { /* Already unsubscribed. */ }
     };
