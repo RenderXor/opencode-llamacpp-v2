@@ -1,8 +1,64 @@
 import { Rpc } from '@opencode/plugin/rpc';
 
+const EMPTY = { type: 'object', additionalProperties: false };
+const LEVELS = { type: 'array', items: { type: 'string' } };
+const MODELS = { type: 'object', additionalProperties: LEVELS };
+const BUDGETS = { type: 'object', additionalProperties: { type: 'number' } };
+const REASONING = {
+  type: 'object',
+  properties: {
+    enabled: { type: 'boolean' },
+    cache: { type: 'boolean' },
+    levels: LEVELS,
+    models: MODELS,
+    budgets: BUDGETS,
+  },
+  additionalProperties: false,
+};
+const EDITABLE_PROPERTIES = {
+  maxOutputTokens: { type: 'number' },
+  fallbackContext: { type: 'number' },
+  refreshIntervalSeconds: { type: 'number' },
+  reasoning: REASONING,
+};
+const EDITABLE_FULL = {
+  type: 'object',
+  properties: EDITABLE_PROPERTIES,
+  required: ['maxOutputTokens', 'fallbackContext', 'refreshIntervalSeconds', 'reasoning'],
+  additionalProperties: false,
+};
+const EDITABLE_PARTIAL = {
+  type: 'object',
+  properties: EDITABLE_PROPERTIES,
+  additionalProperties: false,
+};
+const OPTIONS_SNAPSHOT = {
+  type: 'object',
+  properties: {
+    config: EDITABLE_FULL,
+    overrides: EDITABLE_PARTIAL,
+    effective: EDITABLE_FULL,
+    defaults: EDITABLE_FULL,
+  },
+  required: ['config', 'overrides', 'effective', 'defaults'],
+  additionalProperties: false,
+};
+
 export const LlamacppRouter = Rpc.define({
   id: 'opencode-llamacpp-v2',
-  methods: {},
+  methods: {
+    getOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
+    updateOptions: {
+      input: {
+        type: 'object',
+        properties: { options: EDITABLE_FULL },
+        required: ['options'],
+        additionalProperties: false,
+      },
+      output: OPTIONS_SNAPSHOT,
+    },
+    resetOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
+  },
   events: {
     toast: {
       schema: {
