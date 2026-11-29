@@ -7,7 +7,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.2.0` |
+| Versión | `1.3.0` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -333,9 +333,11 @@ Los modelos sin niveles ya usan presupuestos por defecto (`low=512`, `medium=204
 
 `reasoning_effort` es una pista para la plantilla Jinja, no un límite duro. Para acotar de verdad, usa un presupuesto.
 
+También puedes ajustar estos presupuestos desde `/llamacpp-options`, sin editar `opencode.json`.
+
 ### Niveles de reserva
 
-Si un modelo aún no se ha cargado nunca y no hay caché, el plugin no inventa niveles. Puedes declararlos manualmente:
+Si un modelo aún no se ha cargado nunca y no hay caché, el plugin no inventa niveles. Puedes declararlos en `opencode.json` o desde `/llamacpp-options`:
 
 ```jsonc
 "reasoning": {
@@ -348,13 +350,19 @@ Si un modelo aún no se ha cargado nunca y no hay caché, el plugin no inventa n
 
 Solo se deben declarar niveles que la plantilla acepte. Un nivel no soportado hace que llama.cpp responda con HTTP 500.
 
+Estos niveles también se pueden declarar o ajustar desde `/llamacpp-options`, por modelo y sin editar `opencode.json`.
+
 ## Opciones
 
 La tabla de la sección «Instalación desde npm» resume todas las opciones y sus valores por defecto. Todas son opcionales: si se omiten, se aplican esos valores.
 
-`/llamacpp-options` abre un menú en la TUI con todas las opciones y muestra el valor efectivo con su origen: `config` si viene de `opencode.json`, `modificado` si hay un override guardado y `por defecto` si no hay ninguno.
+`/llamacpp-options` abre un menú en la TUI para ver y cambiar todas las opciones sin editar `opencode.json`.
 
 Precedencia: configuración global → `opencode.json` del proyecto → overrides guardados por el comando. Los overrides viven en el storage del plugin, no en `opencode.json`, y solo guardan los valores que cambias. «Restablecer valores de opencode.json» borra los overrides de ese proyecto.
+
+El menú muestra los ocho parámetros con su valor efectivo y su origen (`config`, `modificado` o `por defecto`). Los números se validan antes de enviarse: `refreshIntervalSeconds` acepta `0` o de `30` a `86400`. Los niveles se editan con toggles y un campo para añadir niveles nuevos. En `reasoning.models` se elige primero el modelo y después sus niveles; si los vacías, se recupera el valor de `opencode.json` para ese modelo. En `reasoning.budgets` se elige el nivel y se indican los tokens; dejarlo vacío quita el presupuesto.
+
+Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si el servidor no responde, el error aparece como aviso y no se guarda nada. Los overrides son por proyecto: abrir el mismo proyecto desde otro directorio o worktree conserva los mismos valores.
 
 Los cambios se aplican al momento: se recalcula el catálogo y se recargan los límites. Una sesión abierta puede necesitar reseleccionar el modelo o el variant después de desactivar los niveles de razonamiento.
 
@@ -561,6 +569,7 @@ El paquete npm solo publica `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.md`,
 - No es un plugin para llama-swap.
 - No es compatible con un `llama-server` de un solo modelo: requiere el modo router y un catálogo con `status` por modelo.
 - Los cambios de API de OpenCode V2 pueden requerir una actualización del plugin.
+- Las opciones modificadas con `/llamacpp-options` se guardan por proyecto, se aplican sin reiniciar y no alteran `opencode.json`.
 - Debe evitarse ejecutar dos plugins que modifiquen el mismo proveedor y catálogo de modelos.
 - El plugin publica el proveedor con ID `llama.cpp`. Si ya existe otro proveedor con ese ID, el usuario debe retirarlo o renombrarlo para evitar colisiones; el plugin no resuelve ese conflicto.
 - El servidor llama.cpp puede rechazar un modelo aunque su preset declare `--ctx-size` fijo.
@@ -595,7 +604,7 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.2.0` |
+| Version | `1.3.0` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
 
@@ -921,9 +930,11 @@ Models without levels already use default budgets (`low=512`, `medium=2048`, `hi
 
 `reasoning_effort` is a hint for the Jinja template, not a hard limit. To enforce a limit, use a budget.
 
+These budgets can also be adjusted from `/llamacpp-options`, without editing `opencode.json`.
+
 ### Fallback levels
 
-If a model has never been loaded and there is no cache, the plugin does not invent levels. You can declare them manually:
+If a model has never been loaded and there is no cache, the plugin does not invent levels. You can declare them in `opencode.json` or from `/llamacpp-options`:
 
 ```jsonc
 "reasoning": {
@@ -936,13 +947,19 @@ If a model has never been loaded and there is no cache, the plugin does not inve
 
 Only declare levels that the template accepts. An unsupported level makes llama.cpp respond with HTTP 500.
 
+These levels can also be declared or adjusted from `/llamacpp-options`, per model and without editing `opencode.json`.
+
 ## Options
 
 The table in "Installing from npm" summarizes every option and its default. All options are optional: when omitted, those values apply.
 
-`/llamacpp-options` opens a TUI menu with every option and shows the effective value together with its origin: the project config, a saved override, or the defaults.
+`/llamacpp-options` opens a TUI menu to view and change every option without editing `opencode.json`.
 
 Precedence: global configuration → project `opencode.json` → overrides saved by the command. Overrides live in the plugin storage, not in `opencode.json`, and only store the values you change. "Reset to opencode.json values" clears the overrides for that project.
+
+The menu shows all eight options with their effective value and origin: the project config, a saved override, or the defaults. Numbers are validated before sending: `refreshIntervalSeconds` accepts `0` or `30` to `86400`. Levels are edited with toggles plus a field to add new levels. In `reasoning.models` you pick a model and then its levels; clearing them restores that model's `opencode.json` value. In `reasoning.budgets` you pick a level and enter the tokens; leaving it empty removes the budget.
+
+While a change is applied, the TUI shows a notice. If the server does not respond, the error appears as a notice and nothing is saved. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
 
 Changes apply immediately: the catalog is recalculated and limits are reloaded. An open session may need to reselect the model or variant after disabling reasoning levels.
 
@@ -1149,6 +1166,7 @@ The npm package only publishes `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.m
 - It is not a plugin for llama-swap.
 - It is not compatible with a single-model `llama-server`: it requires router mode and a catalog with per-model `status`.
 - OpenCode V2 API changes may require a plugin update.
+- Options changed with `/llamacpp-options` are stored per project, apply without a restart, and do not modify `opencode.json`.
 - Avoid running two plugins that modify the same provider and model catalog.
 - The plugin publishes the provider with ID `llama.cpp`. If another provider with that ID already exists, the user must remove or rename it to avoid collisions; the plugin does not resolve that conflict.
 - The llama.cpp server may reject a model even if its preset declares a fixed `--ctx-size`.
