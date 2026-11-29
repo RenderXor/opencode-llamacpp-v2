@@ -1,6 +1,6 @@
 # Pendientes
 
-Este archivo recoge las mejoras que no forman parte del bloque de prioridad alta ya implementado (herramientas por modelo, contexto desde `context_length` y `/props`, validación de router y `?reload=1`) ni de la barra de progreso de la versión 1.2.0.
+Este archivo recoge las mejoras que no forman parte del bloque de prioridad alta ya implementado (herramientas por modelo, contexto desde `context_length` y `/props`, validación de router y `?reload=1`), ni de la barra de progreso de la versión 1.2.0, ni del comando `/llamacpp-options` de la versión 1.3.0.
 
 ## Prioridad media
 
@@ -76,7 +76,7 @@ Nota: `GET /models/sse` también está disponible en modo de un solo modelo, per
 - [ ] Añadir `time.released` y `cost` a los modelos si OpenCode los muestra como desconocidos.
 - [ ] Añadir diagnóstico de `endpoint_slots` y `endpoint_metrics` en `/llamacpp-status`.
 - [x] Validación contra un router real con `scripts/e2e-router.mjs`: descubrimiento, `?reload=1` y tool call real.
-- [ ] Validación E2E con una instalación real de OpenCode V2: `/connect`, selección de modelo, sesión y tool calling desde el agente.
+- [ ] Validación E2E con una instalación real de OpenCode V2: `/connect`, selección de modelo, sesión, tool calling desde el agente y `/llamacpp-options`.
 - [x] Tests de `assertRouterRole` y del catálogo sin `status` por modelo.
 
 ## Referencias

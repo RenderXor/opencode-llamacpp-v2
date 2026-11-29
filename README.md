@@ -43,6 +43,7 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 - Mantiene el último inventario válido de la misma conexión ante fallos temporales.
 - Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
+- Ofrece `/llamacpp-options` para ver y modificar todas las opciones desde la TUI, con overrides por proyecto.
 - Escucha `GET /models/sse` y muestra el progreso de carga o descarga en la TUI.
 
 ## Cómo funciona
@@ -69,8 +70,8 @@ El plugin registra:
 - un proveedor compatible con `@opencode/ai/providers/openai-compatible`, con ID `llama.cpp`;
 - los modelos descubiertos y sus límites;
 - los variants de razonamiento descubiertos o cacheados;
-- el comando `/llamacpp-refresh`;
-- un contrato RPC para enviar avisos a la TUI.
+- los comandos `/llamacpp-refresh` y `/llamacpp-options`;
+- un contrato RPC para enviar avisos a la TUI y gestionar las opciones.
 
 ## Requisitos
 
@@ -242,6 +243,7 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 - El selector de modelos muestra los modelos publicados por el router.
 - Cada modelo conserva el contexto configurado o el contexto efectivo de la instancia.
 - `/llamacpp-refresh` consulta `/models?reload=1`, recarga las fuentes del router y actualiza el catálogo.
+- `/llamacpp-options` abre un menú con todas las opciones, las aplica en caliente y guarda los cambios por proyecto.
 - Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
 - Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
 
@@ -350,6 +352,12 @@ Solo se deben declarar niveles que la plantilla acepte. Un nivel no soportado ha
 
 La tabla de la sección «Instalación desde npm» resume todas las opciones y sus valores por defecto. Todas son opcionales: si se omiten, se aplican esos valores.
 
+`/llamacpp-options` abre un menú en la TUI con todas las opciones y muestra el valor efectivo con su origen: `config` si viene de `opencode.json`, `modificado` si hay un override guardado y `por defecto` si no hay ninguno.
+
+Precedencia: configuración global → `opencode.json` del proyecto → overrides guardados por el comando. Los overrides viven en el storage del plugin, no en `opencode.json`, y solo guardan los valores que cambias. «Restablecer valores de opencode.json» borra los overrides de ese proyecto.
+
+Los cambios se aplican al momento: se recalcula el catálogo y se recargan los límites. Una sesión abierta puede necesitar reseleccionar el modelo o el variant después de desactivar los niveles de razonamiento.
+
 `reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
 `fallbackContext` solo se usa cuando el servidor no declara `context_length`. Si algún modelo aún tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
@@ -380,6 +388,8 @@ El contexto explícito, el efectivo total, el medido y el fallback se dividen en
 ## Aviso en la TUI
 
 `/llamacpp-refresh` utiliza un contrato RPC (`rpc.js`) y una parte TUI (`tui.js`). El servidor emite un evento `toast` con el resultado del refresco y la TUI lo convierte en un aviso mediante `ui.toast.show`.
+
+El menú de `/llamacpp-options` usa el mismo contrato con los métodos `getOptions`, `updateOptions` y `resetOptions`. La parte TUI solo muestra los diálogos; el servidor valida, persiste en `ctx.storage` y aplica los cambios.
 
 El aviso solo se muestra al ejecutar el comando manualmente. No aparece en arranques, cambios de credencial ni refrescos periódicos. En modo headless o sin TUI, el resultado queda únicamente en el log del servidor.
 
@@ -480,6 +490,7 @@ Las pruebas cubren:
 - contexto entrenado (`context_length`), contexto medido (`memory.max.n_ctx`) y contexto por slot de `/props`;
 - contexto de fallback configurable;
 - resolución de opciones por defecto y overrides;
+- menú de opciones: diff de overrides, validación y flujos de diálogo;
 - modelos no disponibles;
 - variantes de argumentos;
 - límites de salida;
@@ -518,13 +529,14 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 .
 ├── index.js          # Plugin de servidor: integración, proveedor y comando
 ├── lib/
-│   ├── options.js    # Valores por defecto y resolución de opciones
+│   ├── options.js    # Valores por defecto, overrides y forma editable
+│   ├── options-menu.js # Diálogos del comando /llamacpp-options
 │   ├── progress.js   # Parseo y formato del progreso de carga y descarga
 │   ├── reasoning.js  # Capacidades, variants, huellas y caché de razonamiento
 │   ├── router.js     # Descubrimiento y normalización de modelos
 │   └── sse.js        # Parser de Server-Sent Events del router
-├── rpc.js            # Contrato RPC para avisos y progreso de la TUI
-├── tui.js            # Parte TUI: toasts, barra de progreso y suscripciones
+├── rpc.js            # Contrato RPC para avisos, progreso y opciones
+├── tui.js            # Parte TUI: toasts, barra de progreso, comando y suscripciones
 ├── test/             # Pruebas unitarias y de contrato
 ├── scripts/
 │   └── e2e-router.mjs # Prueba manual contra un router llama.cpp real
@@ -619,6 +631,7 @@ The plugin does not start or manage llama.cpp. It only reads the catalog exposed
 - Keeps the last valid inventory for the same connection during temporary failures.
 - Avoids mixing inventories from different connections after switching accounts.
 - Shows a TUI notice when `/llamacpp-refresh` runs.
+- Provides `/llamacpp-options` to view and change every option from the TUI, with per-project overrides.
 - Listens to `GET /models/sse` and shows load or download progress in the TUI.
 
 ## How it works
@@ -645,8 +658,8 @@ The plugin registers:
 - a provider compatible with `@opencode/ai/providers/openai-compatible`, with ID `llama.cpp`;
 - the discovered models and their limits;
 - the discovered or cached reasoning variants;
-- the `/llamacpp-refresh` command;
-- an RPC contract for sending notices to the TUI.
+- the `/llamacpp-refresh` and `/llamacpp-options` commands;
+- an RPC contract for sending notices to the TUI and managing options.
 
 ## Requirements
 
@@ -818,6 +831,7 @@ The models will appear in the OpenCode model selector. To force an update after 
 - The model selector shows the models published by the router.
 - Each model keeps the configured context or the effective context of the instance.
 - `/llamacpp-refresh` queries `/models?reload=1`, reloads the router sources and updates the catalog.
+- `/llamacpp-options` opens a menu with every option, applies changes immediately and saves them per project.
 - If the server stops responding temporarily, the last valid inventory for the same connection is kept.
 - When the account or connection changes, the previous inventory is no longer shown.
 
@@ -926,6 +940,12 @@ Only declare levels that the template accepts. An unsupported level makes llama.
 
 The table in "Installing from npm" summarizes every option and its default. All options are optional: when omitted, those values apply.
 
+`/llamacpp-options` opens a TUI menu with every option and shows the effective value together with its origin: the project config, a saved override, or the defaults.
+
+Precedence: global configuration → project `opencode.json` → overrides saved by the command. Overrides live in the plugin storage, not in `opencode.json`, and only store the values you change. "Reset to opencode.json values" clears the overrides for that project.
+
+Changes apply immediately: the catalog is recalculated and limits are reloaded. An open session may need to reselect the model or variant after disabling reasoning levels.
+
 `reasoning: false` is equivalent to `reasoning.enabled: false`: it disables variant publishing, but the plugin still reads `/props` for tools and context.
 
 `fallbackContext` is only used when the server declares no `context_length`. If any model still has less real context, reduce it or declare `--ctx-size` in its preset.
@@ -956,6 +976,8 @@ The explicit context, the total effective context, the measured context and the 
 ## TUI notice
 
 `/llamacpp-refresh` uses an RPC contract (`rpc.js`) and a TUI part (`tui.js`). The server emits a `toast` event with the refresh result and the TUI turns it into a notice through `ui.toast.show`.
+
+The `/llamacpp-options` menu uses the same contract with the `getOptions`, `updateOptions` and `resetOptions` methods. The TUI part only renders the dialogs; the server validates, persists to `ctx.storage` and applies the changes.
 
 The notice is only shown when the command is run manually. It does not appear on startup, credential changes or periodic refreshes. In headless mode or without a TUI, the result only goes to the server log.
 
@@ -1056,6 +1078,7 @@ The tests cover:
 - trained context (`context_length`), measured context (`memory.max.n_ctx`) and per-slot context from `/props`;
 - configurable fallback context;
 - default option resolution and overrides;
+- options menu: override diff, validation and dialog flows;
 - unavailable models;
 - argument variants;
 - output limits;
@@ -1094,13 +1117,14 @@ The script imports the same helpers as the plugin and does not need OpenCode. It
 .
 ├── index.js          # Server plugin: integration, provider and command
 ├── lib/
-│   ├── options.js    # Defaults and option resolution
+│   ├── options.js    # Defaults, overrides and editable shape
+│   ├── options-menu.js # /llamacpp-options dialogs
 │   ├── progress.js   # Load and download progress parsing and formatting
 │   ├── reasoning.js  # Capabilities, variants, fingerprints and reasoning cache
 │   ├── router.js     # Model discovery and normalization
 │   └── sse.js        # Router Server-Sent Events parser
-├── rpc.js            # RPC contract for TUI notices and progress
-├── tui.js            # TUI part: toasts, progress bar and subscriptions
+├── rpc.js            # RPC contract for TUI notices, progress and options
+├── tui.js            # TUI part: toasts, progress bar, command and subscriptions
 ├── test/             # Unit and contract tests
 ├── scripts/
 │   └── e2e-router.mjs # Manual test against a real llama.cpp router
