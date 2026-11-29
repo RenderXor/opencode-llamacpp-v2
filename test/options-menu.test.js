@@ -182,6 +182,34 @@ test('sin listado de modelos ofrece los de la config', async () => {
   assert.deepEqual(select.options.options.map(option => option.value), ['legacy']);
 });
 
+test('reintenta mientras el plugin termina de cargar', async () => {
+  const harnessed = harness(['maxOutputTokens', '4096', undefined]);
+  let calls = 0;
+  const respond = harnessed.rpc.getOptions;
+  harnessed.rpc.getOptions = async () => {
+    calls++;
+    if (calls < 3) throw new Error('rpc.unavailable: RPC is unavailable: opencode-llamacpp-v2');
+    return respond();
+  };
+  await menu(harnessed);
+  assert.equal(calls, 3);
+  assert.equal(harnessed.toasts[0].message, 'Cargando el plugin…');
+  assert.equal(harnessed.updates.length, 1);
+});
+
+test('un error que no es de carga no se reintenta', async () => {
+  const harnessed = harness([], { rejectGet: true });
+  let calls = 0;
+  const respond = harnessed.rpc.getOptions;
+  harnessed.rpc.getOptions = async () => {
+    calls++;
+    return respond();
+  };
+  await menu(harnessed);
+  assert.equal(calls, 1);
+  assert.equal(harnessed.toasts[0].variant, 'error');
+});
+
 test('avisa mientras aplica', async () => {
   const harnessed = harness(['maxOutputTokens', '4096', undefined]);
   await menu(harnessed);

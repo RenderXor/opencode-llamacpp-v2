@@ -358,6 +358,8 @@ La tabla de la sección «Instalación desde npm» resume todas las opciones y s
 
 `/llamacpp-options` abre un menú en la TUI para ver y cambiar todas las opciones sin editar `opencode.json`.
 
+Si el plugin de servidor aún se está cargando (por ejemplo, justo después de instalarlo o actualizarlo), el menú reintenta durante unos segundos antes de dar error.
+
 Precedencia: configuración global → `opencode.json` del proyecto → overrides guardados por el comando. Los overrides viven en el storage del plugin, no en `opencode.json`, y solo guardan los valores que cambias. «Restablecer valores de opencode.json» borra los overrides de ese proyecto.
 
 El menú muestra los ocho parámetros con su valor efectivo y su origen (`config`, `modificado` o `por defecto`). Los números se validan antes de enviarse: `refreshIntervalSeconds` acepta `0` o de `30` a `86400`. Los niveles se editan con toggles y un campo para añadir niveles nuevos. En `reasoning.models` se elige primero el modelo y después sus niveles; si los vacías, se recupera el valor de `opencode.json` para ese modelo. En `reasoning.budgets` se elige el nivel y se indican los tokens; dejarlo vacío quita el presupuesto.
@@ -954,6 +956,8 @@ These levels can also be declared or adjusted from `/llamacpp-options`, per mode
 The table in "Installing from npm" summarizes every option and its default. All options are optional: when omitted, those values apply.
 
 `/llamacpp-options` opens a TUI menu to view and change every option without editing `opencode.json`.
+
+If the server plugin is still loading (for example, right after installing or updating it), the menu retries for a few seconds before failing.
 
 Precedence: global configuration → project `opencode.json` → overrides saved by the command. Overrides live in the plugin storage, not in `opencode.json`, and only store the values you change. "Reset to opencode.json values" clears the overrides for that project.
 
