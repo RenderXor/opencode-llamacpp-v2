@@ -4,7 +4,10 @@ import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseS
 import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache } from './lib/reasoning.js';
 import { parseProgressEvent } from './lib/progress.js';
 import { readSSE } from './lib/sse.js';
-import { pluginOptions } from './lib/options.js';
+import {
+  pluginOptions, mergeOptions, editableOptions, overridesFrom, sanitizeOverrides,
+  encodeOverrides, decodeOverrides, optionsKey,
+} from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
 const PROVIDER_ID = 'llama.cpp';
@@ -135,7 +138,17 @@ function makeProvider(snapshot) {
 export default Plugin.define({
   id: 'opencode-llamacpp-v2',
   async setup(ctx) {
-    const options = pluginOptions(ctx.options);
+    const configOptions = ctx.options ?? {};
+    const configEditable = editableOptions(pluginOptions(configOptions));
+    const storageKey = optionsKey(ctx.location?.directory);
+    let overrides = {};
+    if (ctx.storage) {
+      try {
+        overrides = decodeOverrides(await ctx.storage.get(storageKey));
+      } catch (error) {
+        console.warn(`[opencode-llamacpp-v2] No se pudieron leer las opciones guardadas: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const state = {
       active: null,
       snapshot: null,
@@ -146,10 +159,12 @@ export default Plugin.define({
       cache: decodeCache(undefined),
       cacheSignature: '',
       captured: new Set(),
+      overrides,
+      options: pluginOptions(mergeOptions(configOptions, overrides)),
     };
     let closing = false;
 
-    if (options.reasoning.cache && ctx.storage) {
+    if (state.options.reasoning.cache && ctx.storage) {
       try {
         state.cache = decodeCache(await ctx.storage.get(CACHE_KEY));
         state.cacheSignature = JSON.stringify(state.cache);
@@ -183,7 +198,74 @@ export default Plugin.define({
       editor.add(makeProvider(state.snapshot));
     });
 
-    const rpc = await ctx.rpc.register(LlamacppRouter, {});
+    function optionsSnapshot() {
+      return {
+        config: configEditable,
+        overrides: sanitizeOverrides(state.overrides),
+        effective: editableOptions(state.options),
+        defaults: editableOptions(pluginOptions(undefined)),
+      };
+    }
+
+    let refreshTimer;
+    function configureTimer() {
+      if (refreshTimer) {
+        clearInterval(refreshTimer);
+        refreshTimer = undefined;
+      }
+      if (state.options.interval) {
+        refreshTimer = setInterval(() => { void scheduleRefresh().catch(() => {}); }, state.options.interval);
+      }
+    }
+
+    async function refreshWithOptions() {
+      if (pending) {
+        try { await pending; } catch { /* scheduleRefresh already logs the error. */ }
+      }
+      try { await scheduleRefresh(); } catch { /* scheduleRefresh already logs the error. */ }
+    }
+
+    let applyChain = Promise.resolve();
+    function queueOptions(work) {
+      const next = applyChain.then(work, work);
+      applyChain = next.catch(() => {});
+      return next;
+    }
+
+    async function saveOptions(editable) {
+      const patch = overridesFrom(configEditable, editableOptions(pluginOptions(editable)));
+      if (ctx.storage) await ctx.storage.set(storageKey, encodeOverrides(patch));
+      state.overrides = patch;
+      state.options = pluginOptions(mergeOptions(configOptions, patch));
+      configureTimer();
+      await refreshWithOptions();
+      return optionsSnapshot();
+    }
+
+    async function clearOptions() {
+      if (ctx.storage && typeof ctx.storage.remove === 'function') {
+        try {
+          await ctx.storage.remove(storageKey);
+        } catch (error) {
+          console.warn(`[opencode-llamacpp-v2] No se pudieron borrar las opciones guardadas: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      state.overrides = {};
+      state.options = pluginOptions(configOptions);
+      configureTimer();
+      await refreshWithOptions();
+      return optionsSnapshot();
+    }
+
+    const rpc = await ctx.rpc.register(LlamacppRouter, {
+      getOptions: async () => optionsSnapshot(),
+      updateOptions: input => {
+        const next = input?.options;
+        if (!next || typeof next !== 'object') return optionsSnapshot();
+        return queueOptions(() => saveOptions(next));
+      },
+      resetOptions: () => queueOptions(() => clearOptions()),
+    });
 
     async function notify(payload) {
       try {
@@ -196,7 +278,7 @@ export default Plugin.define({
     async function persistCache(cache) {
       const bounded = { version: cache.version, entries: pruneCache(cache.entries) };
       state.cache = bounded;
-      if (!options.reasoning.cache || !ctx.storage) return;
+      if (!state.options.reasoning.cache || !ctx.storage) return;
       const serialized = JSON.stringify(bounded);
       if (serialized === state.cacheSignature) return;
       state.cacheSignature = serialized;
@@ -352,7 +434,7 @@ export default Plugin.define({
 
       let catalog;
       try {
-        catalog = await fetchCatalog(baseURL, credential.key, options, state.cache, { reload });
+        catalog = await fetchCatalog(baseURL, credential.key, state.options, state.cache, { reload });
       } catch (error) {
         if (error?.status === 404) state.server = null; // A restarted server may have a different role.
         if (error?.status === 401 || error?.status === 403) {
@@ -504,16 +586,14 @@ export default Plugin.define({
       }
     })();
 
-    const timer = options.interval
-      ? setInterval(() => { void scheduleRefresh().catch(() => {}); }, options.interval)
-      : undefined;
+    configureTimer();
     await ctx.integration.reload();
     await scheduleRefresh().catch(() => {});
     return async () => {
       closing = true;
       stopProgressStream();
       controller.abort();
-      if (timer) clearInterval(timer);
+      if (refreshTimer) clearInterval(refreshTimer);
       await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose()]);
     };
   },

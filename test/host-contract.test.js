@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { optionsKey } from '../lib/options.js';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -33,6 +34,8 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     const storage={data:new Map(),sets:0};
     storage.get=async key=>storage.data.get(key);
     storage.set=async (key,value)=>{storage.sets++;storage.data.set(key,value);};
+    storage.remove=async key=>storage.data.delete(key);
+    let handlers={};
     let propsCalls=0;
     let serverPropsCalls=0;
     let reloadCalls=0;
@@ -122,9 +125,9 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
         },
       },
       rpc:{
-        register:async (definition,handlers)=>{
+        register:async (definition,rpcHandlers)=>{
           assert.equal(definition.id,'opencode-llamacpp-v2');
-          assert.deepEqual(handlers,{});
+          handlers=rpcHandlers;
           return {
             events:{emit:async(name,data)=>{rpcEvents.push({name,data});}},
             dispose:async()=>{rpcDisposed=true;},
@@ -232,6 +235,38 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(reloadCalls,2);
     assert.equal(toastEvents().length,2);
     assert.equal(toastEvents()[1].data.variant,'success');
+
+    // Options over RPC: read, update, reset and last-write-wins.
+    assert.deepEqual(Object.keys(handlers).sort(),['getOptions','resetOptions','updateOptions']);
+    const key=optionsKey(undefined);
+    const initial=await handlers.getOptions({});
+    assert.equal(initial.effective.maxOutputTokens,65536);
+    assert.deepEqual(initial.overrides,{});
+    assert.equal(initial.defaults.maxOutputTokens,32000);
+
+    const reloadsBeforeUpdate=provider.reloads;
+    const updated=await handlers.updateOptions({
+      options:{...initial.effective,maxOutputTokens:4096,reasoning:{...initial.effective.reasoning,enabled:false}},
+    });
+    assert.equal(updated.effective.maxOutputTokens,4096);
+    assert.deepEqual(updated.overrides,{maxOutputTokens:4096,reasoning:{enabled:false}});
+    assert.deepEqual(storage.data.get(key),{version:1,values:{maxOutputTokens:4096,reasoning:{enabled:false}}});
+    assert.ok(provider.reloads>reloadsBeforeUpdate);
+    assert.equal(provider.last.models[0].limit.output,4096);
+    assert.deepEqual(provider.last.models[0].variants,[]);
+
+    const reset=await handlers.resetOptions({});
+    assert.equal(reset.effective.maxOutputTokens,65536);
+    assert.equal(storage.data.has(key),false);
+    assert.equal(provider.last.models[0].limit.output,65536);
+    assert.ok(provider.last.models[0].variants.length>0);
+
+    await Promise.all([
+      handlers.updateOptions({options:{...reset.effective,maxOutputTokens:2048}}),
+      handlers.updateOptions({options:{...reset.effective,maxOutputTokens:1024}}),
+    ]);
+    assert.equal((await handlers.getOptions({})).effective.maxOutputTokens,1024);
+    assert.deepEqual(storage.data.get(key),{version:1,values:{maxOutputTokens:1024}});
 
     globalThis.fetch=async()=>({ok:false,status:500,json:async()=>({})});
     await commands[0].execute();
