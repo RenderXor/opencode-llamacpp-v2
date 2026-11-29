@@ -137,6 +137,19 @@ test('editar un booleano aplica el cambio', async () => {
   assert.equal(harnessed.updates[0].options.reasoning.enabled, false);
 });
 
+test('abrir los niveles de un modelo sin cambios no crea overrides', async () => {
+  const harnessed = harness(['reasoning.models', 'm1', '__done', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 0);
+});
+
+test('cambiar los niveles de un modelo los guarda', async () => {
+  const harnessed = harness(['reasoning.models', 'm1', '__add', 'high', '__done', undefined]);
+  await menu(harnessed);
+  assert.equal(harnessed.updates.length, 1);
+  assert.deepEqual(harnessed.updates[0].options.reasoning.models, { m1: ['high'] });
+});
+
 test('editar presupuestos guarda los tokens', async () => {
   const snapshot = baseSnapshot();
   snapshot.effective.reasoning.levels = ['high'];
