@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pluginOptions, DEFAULT_OUTPUT, MAX_REFRESH_SECONDS } from '../lib/options.js';
+import {
+  pluginOptions, DEFAULT_OUTPUT, MAX_REFRESH_SECONDS, MIN_REFRESH_SECONDS, OPTIONS_VERSION,
+  mergeOptions, editableOptions, overridesFrom, sanitizeOverrides, encodeOverrides, decodeOverrides, optionsKey,
+} from '../lib/options.js';
 import { DEFAULT_CONTEXT } from '../lib/router.js';
 
 const reasoning = {
@@ -15,6 +18,7 @@ const defaults = {
   outputTokens: DEFAULT_OUTPUT,
   fallbackContext: DEFAULT_CONTEXT,
   interval: 0,
+  intervalSeconds: 0,
   reasoning,
 };
 
@@ -36,6 +40,7 @@ test('las opciones declaradas sobrescriben los valores por defecto', () => {
     outputTokens: 65536,
     fallbackContext: 32768,
     interval: 0,
+    intervalSeconds: 0,
     reasoning,
   });
 });
@@ -121,4 +126,59 @@ test('reasoning descarta niveles y presupuestos inválidos', () => {
     models: { good: ['high'] },
     budgets: { high: 4096 },
   });
+});
+
+test('pluginOptions expone intervalSeconds', () => {
+  assert.equal(pluginOptions({ refreshIntervalSeconds: 60 }).interval, 60000);
+  assert.equal(pluginOptions({ refreshIntervalSeconds: 60 }).intervalSeconds, 60);
+  assert.equal(pluginOptions({ refreshIntervalSeconds: MIN_REFRESH_SECONDS }).intervalSeconds, 30);
+  assert.equal(pluginOptions({ refreshIntervalSeconds: 5 }).intervalSeconds, 0);
+  assert.equal(pluginOptions({ refreshIntervalSeconds: 90000 }).intervalSeconds, 0);
+});
+
+test('mergeOptions respeta reasoning=false como base', () => {
+  const merged = mergeOptions({ reasoning: false }, { reasoning: { enabled: true } });
+  assert.equal(pluginOptions(merged).reasoning.enabled, true);
+  assert.equal(pluginOptions(merged).reasoning.cache, true);
+  assert.equal(mergeOptions({ maxOutputTokens: 1 }, { reasoning: 'nope' }).maxOutputTokens, 1);
+});
+
+test('overridesFrom guarda solo el diff', () => {
+  const base = editableOptions(pluginOptions({
+    maxOutputTokens: 1000,
+    reasoning: { levels: ['low'], models: { m1: ['high'] } },
+  }));
+  assert.deepEqual(overridesFrom(base, base), {});
+  const next = { ...base, maxOutputTokens: 2000, reasoning: { ...base.reasoning, models: { m1: ['max'] } } };
+  assert.deepEqual(overridesFrom(base, next), { maxOutputTokens: 2000, reasoning: { models: { m1: ['max'] } } });
+  const cleared = { ...base, reasoning: { ...base.reasoning, models: {} } };
+  assert.deepEqual(overridesFrom(base, cleared), { reasoning: { models: {} } });
+});
+
+test('sanitizeOverrides descarta basura y conserva limpiezas explícitas', () => {
+  assert.deepEqual(sanitizeOverrides(null), {});
+  assert.deepEqual(sanitizeOverrides({
+    maxOutputTokens: 'x',
+    fallbackContext: -1,
+    refreshIntervalSeconds: 5,
+    reasoning: 'nope',
+  }), {});
+  assert.deepEqual(sanitizeOverrides({
+    reasoning: { levels: [], models: {}, budgets: {} },
+    refreshIntervalSeconds: 5,
+  }), {
+    reasoning: { levels: [], models: {}, budgets: {} },
+  });
+});
+
+test('decodeOverrides ignora versiones distintas', () => {
+  assert.deepEqual(decodeOverrides({ version: OPTIONS_VERSION + 1, values: { maxOutputTokens: 1 } }), {});
+  assert.deepEqual(decodeOverrides(null), {});
+  assert.deepEqual(decodeOverrides(encodeOverrides({ maxOutputTokens: 1 })), { maxOutputTokens: 1 });
+});
+
+test('optionsKey normaliza separadores y es estable', () => {
+  assert.equal(optionsKey('C:\\repo\\'), optionsKey('C:/repo'));
+  assert.equal(optionsKey(undefined), optionsKey(''));
+  assert.notEqual(optionsKey('C:/a'), optionsKey('C:/b'));
 });
