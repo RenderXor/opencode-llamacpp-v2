@@ -7,7 +7,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.3.0` |
+| Versión | `1.3.1` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -606,7 +606,7 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.3.0` |
+| Version | `1.3.1` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
 
