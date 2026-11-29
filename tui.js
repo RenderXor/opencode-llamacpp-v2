@@ -1,6 +1,7 @@
 import { Plugin } from '@opencode/plugin/tui';
 import { jsx } from '@opentui/solid/jsx-runtime';
 import { LlamacppRouter } from './rpc.js';
+import { openOptionsMenu } from './lib/options-menu.js';
 import { formatProgressBar, progressPercent } from './lib/progress.js';
 
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
@@ -24,6 +25,7 @@ export default Plugin.define({
 
     let unsubscribe = () => {};
     let disposeSlot = () => {};
+    let disposeCommand = () => {};
     let stopServerEvents = () => {};
     let hideTimer;
     let closed = false;
@@ -91,6 +93,59 @@ export default Plugin.define({
       console.warn(`[opencode-llamacpp-v2] No se pudo registrar la barra de progreso: ${error instanceof Error ? error.message : String(error)}`);
     }
 
+    const listModels = async () => {
+      try {
+        const location = context.location ?? context.data?.location?.default?.();
+        const collection = context.data?.location?.model;
+        if (!collection) return [];
+        await collection.sync(location);
+        return (collection.list(location) ?? [])
+          .filter(model => model.providerID === 'llama.cpp')
+          .map(model => ({ id: model.id, name: model.name ?? model.id }));
+      } catch {
+        return [];
+      }
+    };
+
+    const openOptions = async () => {
+      try {
+        await openOptionsMenu({
+          rpc: context.client.rpc(LlamacppRouter),
+          dialog: context.ui.dialog,
+          toast: context.ui.toast,
+          models: listModels,
+        });
+      } catch (error) {
+        context.ui.toast.show({
+          title: 'llama.cpp',
+          message: `No se pudieron abrir las opciones: ${error instanceof Error ? error.message : String(error)}`,
+          variant: 'error',
+          duration: 5000,
+        });
+      }
+    };
+
+    try {
+      if (typeof context.keymap?.layer === 'function' && context.ui?.dialog) {
+        const registration = context.keymap.layer(() => ({
+          mode: 'global',
+          priority: 10,
+          commands: [{
+            id: 'llamacpp.options',
+            title: 'Opciones de llama.cpp',
+            description: 'Ver y modificar los parámetros del plugin',
+            group: 'llama.cpp',
+            palette: true,
+            slash: { name: 'llamacpp-options' },
+            run: () => openOptions(),
+          }],
+        }));
+        if (typeof registration === 'function') disposeCommand = registration;
+      }
+    } catch (error) {
+      console.warn(`[opencode-llamacpp-v2] No se pudo registrar /llamacpp-options: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
     const subscribe = () => {
       if (closed) return;
       try {
@@ -139,6 +194,7 @@ export default Plugin.define({
         hideTimer = undefined;
       }
       try { disposeSlot(); } catch { /* Optional slot. */ }
+      try { disposeCommand(); } catch { /* Optional command layer. */ }
       try { stopServerEvents(); } catch { /* Optional listener. */ }
       try { unsubscribe(); } catch { /* Already unsubscribed. */ }
     };

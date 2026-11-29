@@ -27,6 +27,14 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     const toasts=[];
     const listeners=new Map();
     const slots=[];
+    const layers=[];
+    let getOptionsCalls=0;
+    const snapshot={
+      config:{maxOutputTokens:32000,fallbackContext:0,refreshIntervalSeconds:0,reasoning:{enabled:true,cache:true,levels:[],models:{},budgets:{}}},
+      overrides:{},
+      effective:{maxOutputTokens:32000,fallbackContext:0,refreshIntervalSeconds:0,reasoning:{enabled:true,cache:true,levels:[],models:{},budgets:{}}},
+      defaults:{maxOutputTokens:32000,fallbackContext:0,refreshIntervalSeconds:0,reasoning:{enabled:true,cache:true,levels:[],models:{},budgets:{}}},
+    };
     const state={model:'',status:'idle',value:null,current:'',stages:[]};
     let rpcCalls=0;
     let serverUnsubscribed=false;
@@ -43,7 +51,10 @@ test('TUI registration contract shows toasts and progress and resubscribes after
             const index=list.indexOf(cb);
             if(index!==-1) list.splice(index,1);
           };
-        }}};
+        }},
+        getOptions:async()=>{getOptionsCalls++;return snapshot;},
+        updateOptions:async()=>snapshot,
+        resetOptions:async()=>snapshot};
       }},
       data:{on:(name,cb)=>{
         assert.equal(name,'server.connected');
@@ -55,8 +66,10 @@ test('TUI registration contract shows toasts and progress and resubscribes after
         return [state,mutation=>mutation(state)];
       }},
       theme:{text:{base:'white'}},
+      keymap:{layer:factory=>{layers.push(factory());}},
       ui:{
         toast:{show:options=>toasts.push(options)},
+        dialog:{select:async()=>undefined,prompt:async()=>undefined,alert:async()=>{}},
         slot:claim=>{
           slots.push(claim);
           return ()=>{
@@ -115,6 +128,15 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     listeners.get('toast')[0]({data:{message:'Tras reconectar',variant:'warning'}});
     assert.equal(toasts[2].message,'Tras reconectar');
     assert.equal(toasts[2].variant,'warning');
+
+    assert.equal(layers.length,1);
+    const command=layers[0].commands[0];
+    assert.equal(command.id,'llamacpp.options');
+    assert.equal(command.palette,true);
+    assert.equal(command.group,'llama.cpp');
+    assert.deepEqual(command.slash,{name:'llamacpp-options'});
+    await command.run();
+    assert.equal(getOptionsCalls,1);
 
     cleanup();
     cleaned=true;
