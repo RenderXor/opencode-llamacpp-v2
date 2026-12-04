@@ -309,3 +309,141 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await unlink(tmp).catch(()=>{});
   }
 });
+
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+const routerReply = (...ids) => ({
+  ok: true,
+  json: async () => ({ data: ids.map(id => ({ id, status: { value: 'unloaded', args: ['-c', '4096'] } })) }),
+});
+
+async function withRouterHost(run) {
+  const source = (await readFile(join(root, 'index.js'), 'utf8'))
+    .replace("'@opencode/plugin'", "'./test/mock-opencode.js'")
+    .replace("'./rpc.js'", "'./test/mock-rpc.js'")
+    .replace(/from '\.\/([^']+)'/g, (_, file) => `from '${pathToFileURL(join(root, file)).href}'`);
+  const { default: plugin } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  const originalFetch = globalThis.fetch;
+  const host = {
+    account: 'a', key: 'original', requests: [], publications: [], notices: [],
+    list: async () => routerReply('a-model'),
+  };
+  const events = [];
+  let wake;
+  host.emit = async type => {
+    events.push({ type, data: { integrationID: 'llama.cpp' } });
+    wake?.();
+    await nextTurn();
+  };
+  const registration = { dispose: async () => {} };
+  let render;
+  const ctx = {
+    integration: {
+      transform: async () => registration,
+      reload: async () => {},
+      connection: {
+        active: async () => ({ type: 'credential', id: host.account }),
+        resolve: async ({ id }) => ({ type: 'key', key: host.key, metadata: { baseURL: `http://${id}.invalid` } }),
+        status: async () => {},
+      },
+    },
+    provider: {
+      transform: async callback => { render = callback; return registration; },
+      reload: async () => {
+        let provider;
+        render({ add: value => { provider = value; } });
+        host.publications.push(provider);
+      },
+    },
+    command: { transform: async callback => {
+      callback({ add: command => { host.refresh = command.execute; } });
+      return registration;
+    } },
+    rpc: { register: async (_, handlers) => {
+      host.rpc = handlers;
+      return { ...registration, events: { emit: async (name, data) => host.notices.push({ name, data }) } };
+    } },
+    event: { subscribe: async function* ({ signal }) {
+      signal.addEventListener('abort', () => wake?.(), { once: true });
+      while (!signal.aborted) {
+        if (!events.length) await new Promise(resolve => { wake = resolve; });
+        if (!signal.aborted) yield events.shift();
+      }
+    } },
+  };
+  globalThis.fetch = async (input, request) => {
+    const url = new URL(input);
+    if (url.pathname === '/props') return { ok: true, json: async () => ({ role: 'router' }) };
+    if (url.pathname === '/models/sse') return { ok: false, status: 404 };
+    host.requests.push(url);
+    return host.list(url, request);
+  };
+  try {
+    const cleanup = await plugin.setup(ctx);
+    host.close = async () => {
+      if (host.closed) return;
+      host.closed = true;
+      await cleanup();
+    };
+    await run(host);
+  } finally {
+    await host.close?.();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test('consulta la nueva cuenta aunque el refresco anterior siga en curso', async () => {
+  await withRouterHost(async host => {
+    const response = Promise.withResolvers();
+    host.list = url => url.hostname === 'a.invalid' ? response.promise : routerReply('b-model');
+    await host.emit('credential.updated');
+    host.account = 'b';
+    await host.emit('credential.switched');
+    response.resolve(routerReply('stale-model'));
+    await nextTurn();
+    assert.deepEqual(host.publications.at(-1)?.models.map(model => model.id), ['b-model']);
+    assert.equal(host.publications.some(item => item?.models.some(model => model.id === 'stale-model')), false);
+  });
+});
+
+test('envía reload=1 aunque falle el refresco que tenía delante', async () => {
+  await withRouterHost(async host => {
+    const response = Promise.withResolvers();
+    host.list = url => url.searchParams.has('reload') ? routerReply('a-model') : response.promise;
+    await host.emit('credential.updated');
+    const manual = host.refresh();
+    response.resolve({ ok: false, status: 503 });
+    await manual;
+    assert.equal(host.requests.filter(url => url.searchParams.get('reload') === '1').length, 1);
+    assert.equal(host.notices.at(-1).data.variant, 'success');
+  });
+});
+
+test('una rotación con el mismo ID invalida la respuesta anterior', async () => {
+  await withRouterHost(async host => {
+    const response = Promise.withResolvers();
+    host.list = (_, request) => request.headers.Authorization === 'Bearer original'
+      ? response.promise
+      : routerReply('new-model');
+    await host.emit('credential.updated');
+    host.key = 'rotated';
+    await host.emit('credential.updated');
+    response.resolve(routerReply('stale-model'));
+    await nextTurn();
+    assert.equal(host.publications.at(-1)?.info.settings.apiKey, 'rotated');
+    assert.equal(host.publications.some(item => item?.models.some(model => model.id === 'stale-model')), false);
+  });
+});
+
+test('el cierre descarta el resultado en curso y no inicia el refresco pendiente', async () => {
+  await withRouterHost(async host => {
+    const response = Promise.withResolvers();
+    host.list = () => response.promise;
+    await host.emit('credential.updated');
+    const manual = host.refresh();
+    await host.close();
+    response.resolve(routerReply('stale-model'));
+    await manual;
+    assert.equal(host.requests.length, 2);
+    assert.deepEqual(host.publications.at(-1)?.models.map(model => model.id), ['a-model']);
+  });
+});

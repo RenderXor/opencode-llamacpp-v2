@@ -382,9 +382,14 @@ export default Plugin.define({
       })();
     }
 
-    async function refresh({ reload = false } = {}) {
-      if (closing) return { status: 'closing' };
+    let credentialRevision = 0;
+    async function refresh({ reload, revision }) {
+      const interruption = () => closing ? 'closing' : revision !== credentialRevision ? 'stale' : undefined;
+      let interrupted = interruption();
+      if (interrupted) return { status: interrupted };
       const connection = await ctx.integration.connection.active(PROVIDER_ID);
+      interrupted = interruption();
+      if (interrupted) return { status: interrupted };
       const identity = connectionKey(connection);
       if (identity !== state.active) {
         state.active = identity;
@@ -402,6 +407,8 @@ export default Plugin.define({
       }
 
       const credential = await ctx.integration.connection.resolve(connection);
+      interrupted = interruption();
+      if (interrupted) return { status: interrupted };
       if (credential?.type !== 'key') {
         stopProgressStream();
         throw new Error('La conexión debe usar una API key');
@@ -418,6 +425,8 @@ export default Plugin.define({
       // change only when the server restarts, so they are cached per connection.
       if (!state.server) {
         const server = await fetchServerProps(baseURL, credential.key);
+        interrupted = interruption();
+        if (interrupted) return { status: interrupted };
         assertRouterRole(server);
         if (server) {
           state.server = server;
@@ -433,6 +442,8 @@ export default Plugin.define({
       try {
         catalog = await fetchCatalog(baseURL, credential.key, state.options, state.cache, { reload });
       } catch (error) {
+        interrupted = interruption();
+        if (interrupted) return { status: interrupted };
         if (error?.status === 404) state.server = null; // A restarted server may have a different role.
         if (error?.status === 401 || error?.status === 403) {
           stopProgressStream();
@@ -445,13 +456,13 @@ export default Plugin.define({
         }
         throw error;
       }
-      const { models, skipped, cache, captured } = catalog;
-      if (!models.length) throw new Error('No hay modelos de texto con contexto fijo verificable en /models');
-      await persistCache(cache);
-
       // Prevent a slow response from overwriting a newly selected connection.
       const stillActive = await ctx.integration.connection.active(PROVIDER_ID);
-      if (connectionKey(stillActive) !== identity || closing) return { status: 'stale' };
+      interrupted = interruption();
+      if (interrupted) return { status: interrupted };
+      if (connectionKey(stillActive) !== identity) return { status: 'stale' };
+      const { models, skipped, cache, captured } = catalog;
+      if (!models.length) throw new Error('No hay modelos de texto con contexto fijo verificable en /models');
       state.captured = new Set(captured);
 
       const keyHash = createHash('sha256').update(credential.key).digest('hex');
@@ -461,6 +472,9 @@ export default Plugin.define({
         state.signature = signature;
         await ctx.provider.reload();
       }
+      interrupted = interruption();
+      if (interrupted) return { status: interrupted };
+      await persistCache(cache);
       try {
         await ctx.integration.connection.status({
           integrationID: PROVIDER_ID, connection, status: undefined,
@@ -472,27 +486,29 @@ export default Plugin.define({
       return { status: 'ok', models: models.length, skipped: skipped.length };
     }
 
-    let pending = null;
-    let pendingReload = false;
-    function scheduleRefresh(reload = false) {
-      if (reload) pendingReload = true;
-      if (pending) return pending;
-      const task = (async () => {
-        let result;
-        // A manual reload requested while a refresh is in flight runs after it,
-        // so `?reload=1` is never lost.
-        do {
-          const doReload = pendingReload;
-          pendingReload = false;
-          result = await refresh({ reload: doReload });
-        } while (pendingReload && !closing);
-        return result;
-      })();
-      void task.catch(error => {
-        console.warn(`[opencode-llamacpp-v2] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
-      });
-      pending = task.finally(() => { pending = null; });
-      return pending;
+    let pending;
+    let queued;
+    async function drainRefreshes() {
+      while (queued) {
+        const batch = queued;
+        queued = undefined;
+        try {
+          batch.resolve(await refresh({ reload: batch.reload, revision: credentialRevision }));
+        } catch (error) {
+          console.warn(`[opencode-llamacpp-v2] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
+          batch.reject(error);
+        }
+      }
+      pending = undefined;
+    }
+
+    function scheduleRefresh({ reload = false } = {}) {
+      if (closing) return Promise.resolve({ status: 'closing' });
+      if (!queued) queued = { ...Promise.withResolvers(), reload: false };
+      queued.reload ||= reload;
+      const { promise } = queued;
+      pending ??= drainRefreshes();
+      return promise;
     }
 
     const commandReg = await ctx.command.transform(editor => {
@@ -501,7 +517,7 @@ export default Plugin.define({
         description: 'Actualizar modelos y contextos del servidor llama.cpp',
         execute: async () => {
           try {
-            const result = await scheduleRefresh(true);
+            const result = await scheduleRefresh({ reload: true });
             if (result?.status === 'no-connection') {
               await notify({
                 title: 'llama.cpp',
@@ -575,6 +591,7 @@ export default Plugin.define({
             continue;
           }
           if (detail?.integrationID && detail.integrationID !== PROVIDER_ID) continue;
+          credentialRevision++;
           void scheduleRefresh().catch(() => {});
         }
       } catch (error) {
@@ -588,6 +605,8 @@ export default Plugin.define({
     await scheduleRefresh().catch(() => {});
     return async () => {
       closing = true;
+      queued?.resolve({ status: 'closing' });
+      queued = undefined;
       stopProgressStream();
       controller.abort();
       if (refreshTimer) clearInterval(refreshTimer);
