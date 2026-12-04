@@ -43,6 +43,27 @@ const OPTIONS_SNAPSHOT = {
   required: ['config', 'overrides', 'effective', 'defaults'],
   additionalProperties: false,
 };
+const OPTION_PATCH_KEYS = new Set(['operation', 'path', 'key', 'value']);
+const OPTION_EDIT = {
+  // OpenCode's JSON Schema decoder strips extra properties before the handler.
+  '~standard': {
+    version: 1,
+    vendor: 'opencode-llamacpp-v2',
+    validate(input) {
+      if (input && typeof input === 'object' && !Array.isArray(input)) {
+        const keys = Object.keys(input);
+        if (input.operation === 'reset' && keys.length === 1 && keys[0] === 'operation') {
+          return { value: input };
+        }
+        if (input.operation === 'patch' && typeof input.path === 'string'
+          && Object.hasOwn(input, 'value') && keys.every(key => OPTION_PATCH_KEYS.has(key))) {
+          return { value: input };
+        }
+      }
+      return { issues: [{ message: 'Operación de opciones no válida' }] };
+    },
+  },
+};
 
 export const LlamacppRouter = Rpc.define({
   id: 'opencode-llamacpp-v2',
@@ -59,21 +80,7 @@ export const LlamacppRouter = Rpc.define({
     },
     resetOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
     applyOptions: {
-      input: {
-        type: 'object',
-        properties: {
-          operation: { type: 'string', enum: ['patch', 'reset'] },
-          path: {
-            type: 'string',
-            enum: ['maxOutputTokens', 'fallbackContext', 'refreshIntervalSeconds',
-              'reasoning.enabled', 'reasoning.cache', 'reasoning.levels', 'reasoning.models', 'reasoning.budgets'],
-          },
-          key: { type: 'string' },
-          value: { anyOf: [{ type: 'number' }, { type: 'boolean' }, LEVELS, { type: 'null' }] },
-        },
-        required: ['operation'],
-        additionalProperties: false,
-      },
+      input: OPTION_EDIT,
       output: {
         type: 'object',
         properties: {

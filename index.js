@@ -17,24 +17,24 @@ function connectionKey(connection) {
   return connection.type === 'credential' ? `credential:${connection.id}` : `env:${connection.name}`;
 }
 
-async function fetchJSON(url, apiKey, timeout) {
+async function fetchJSON(url, apiKey, signal) {
   const response = await fetch(url, {
     method: 'GET',
     redirect: 'error',
     headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    signal: AbortSignal.timeout(timeout),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
   });
   if (!response.ok) return null;
   return response.json();
 }
 
-async function fetchProps(baseURL, apiKey, modelId) {
-  const payload = await fetchJSON(propsURL(baseURL, modelId), apiKey, 5000);
+async function fetchProps(baseURL, apiKey, modelId, signal) {
+  const payload = await fetchJSON(propsURL(baseURL, modelId), apiKey, signal);
   return payload ? parseProps(payload) : null;
 }
 
-async function fetchServerProps(baseURL, apiKey) {
-  const payload = await fetchJSON(serverPropsURL(baseURL), apiKey, 5000);
+async function fetchServerProps(baseURL, apiKey, signal) {
+  const payload = await fetchJSON(serverPropsURL(baseURL), apiKey, signal);
   return payload ? parseServerProps(payload) : null;
 }
 
@@ -44,7 +44,7 @@ async function fetchServerProps(baseURL, apiKey) {
  * This runs even when reasoning variants are disabled: tools and context are
  * model capabilities, not reasoning features.
  */
-async function enrichCatalog(payload, baseURL, apiKey, cache) {
+async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
   const entries = { ...cache.entries };
   const models = Array.isArray(payload?.data) ? payload.data : [];
   const resident = models.filter(raw => isResident(raw) && typeof raw.id === 'string');
@@ -52,7 +52,7 @@ async function enrichCatalog(payload, baseURL, apiKey, cache) {
   const props = {};
   await Promise.all(resident.map(async raw => {
     try {
-      const fresh = await fetchProps(baseURL, apiKey, raw.id);
+      const fresh = await fetchProps(baseURL, apiKey, raw.id, signal);
       if (!fresh) return;
       props[raw.id] = { nCtx: fresh.nCtx, slots: fresh.slots, modalities: fresh.modalities };
       if (fresh.caps) {
@@ -84,13 +84,12 @@ async function enrichCatalog(payload, baseURL, apiKey, cache) {
   return { caps, entries, captured, props };
 }
 
-async function fetchCatalog(baseURL, apiKey, options, cache, { reload = false } = {}) {
-  const signal = AbortSignal.timeout(15000);
+async function fetchCatalog(baseURL, apiKey, options, cache, { reload, signal }) {
   const response = await fetch(routerModelsURL(baseURL, { reload }), {
     method: 'GET',
     redirect: 'error',
     headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
   if (!response.ok) {
     const hint = response.status === 404 ? '; el servidor no parece estar en modo router' : '';
@@ -99,7 +98,8 @@ async function fetchCatalog(baseURL, apiKey, options, cache, { reload = false } 
     throw error;
   }
   const payload = await response.json();
-  const { caps, entries, captured, props } = await enrichCatalog(payload, baseURL, apiKey, cache);
+  signal.throwIfAborted();
+  const { caps, entries, captured, props } = await enrichCatalog(payload, baseURL, apiKey, cache, signal);
   const catalog = parseRouterCatalog(payload, { ...options, caps, props });
   return { ...catalog, cache: { version: CACHE_VERSION, entries }, captured };
 }
@@ -163,6 +163,7 @@ export default Plugin.define({
       options: pluginOptions(mergeOptions(configOptions, overrides)),
     };
     let closing = false;
+    const lifecycle = new AbortController();
 
     if (state.options.reasoning.cache && ctx.storage) {
       try {
@@ -192,10 +193,13 @@ export default Plugin.define({
       });
     });
 
+    let credentialRevision = 0;
+    let candidate;
     const providerReg = await ctx.provider.transform(editor => {
-      if (!state.snapshot) return;
+      if (closing) return;
+      const snapshot = candidate?.revision === credentialRevision ? candidate.snapshot : state.snapshot;
       // Isolated account-specific source: OpenCode hides it after a connection switch.
-      editor.add(makeProvider(state.snapshot));
+      if (snapshot) editor.add(makeProvider(snapshot));
     });
 
     function optionsSnapshot() {
@@ -213,7 +217,7 @@ export default Plugin.define({
         clearInterval(refreshTimer);
         refreshTimer = undefined;
       }
-      if (state.options.interval) {
+      if (!closing && state.options.interval) {
         refreshTimer = setInterval(() => { void scheduleRefresh().catch(() => {}); }, state.options.interval);
       }
     }
@@ -228,7 +232,10 @@ export default Plugin.define({
 
     let applyChain = Promise.resolve();
     function queueOptions(work) {
-      const next = applyChain.then(work, work);
+      const next = applyChain.then(() => {
+        if (closing) throw new Error('El plugin de llama.cpp se está cerrando');
+        return work();
+      });
       applyChain = next.catch(() => {});
       return next;
     }
@@ -390,7 +397,29 @@ export default Plugin.define({
       })();
     }
 
-    let credentialRevision = 0;
+    async function publishCatalog(snapshot, signature, revision, interruption) {
+      candidate = { snapshot, revision };
+      try {
+        await ctx.provider.reload();
+        if (!interruption()) {
+          state.snapshot = snapshot;
+          state.signature = signature;
+          return;
+        }
+      } finally {
+        candidate = undefined;
+        if (state.snapshot !== snapshot && !closing) {
+          // A reload can have already exposed the candidate even if it rejects.
+          try {
+            await ctx.provider.reload();
+          } catch (error) {
+            state.signature = null;
+            console.warn(`[opencode-llamacpp-v2] No se pudo restaurar el catálogo anterior: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
+    }
+
     async function refresh({ reload, revision }) {
       const interruption = () => closing ? 'closing' : revision !== credentialRevision ? 'stale' : undefined;
       let interrupted = interruption();
@@ -432,7 +461,7 @@ export default Plugin.define({
       // Router-level props: role validation, autoload and capacity. These
       // change only when the server restarts, so they are cached per connection.
       if (!state.server) {
-        const server = await fetchServerProps(baseURL, credential.key);
+        const server = await fetchServerProps(baseURL, credential.key, lifecycle.signal);
         interrupted = interruption();
         if (interrupted) return { status: interrupted };
         assertRouterRole(server);
@@ -448,7 +477,7 @@ export default Plugin.define({
 
       let catalog;
       try {
-        catalog = await fetchCatalog(baseURL, credential.key, state.options, state.cache, { reload });
+        catalog = await fetchCatalog(baseURL, credential.key, state.options, state.cache, { reload, signal: lifecycle.signal });
       } catch (error) {
         interrupted = interruption();
         if (interrupted) return { status: interrupted };
@@ -474,22 +503,14 @@ export default Plugin.define({
       const keyHash = createHash('sha256').update(credential.key).digest('hex');
       const signature = JSON.stringify({ identity, baseURL, keyHash, models });
       if (signature !== state.signature) {
-        const previous = state.snapshot;
-        state.snapshot = { connection, baseURL, apiKey: credential.key, catalog: models };
-        try {
-          await ctx.provider.reload();
-        } catch (error) {
-          state.snapshot = previous;
-          // The host may have rebuilt its registry before reporting the failure.
-          state.signature = null;
-          throw error;
-        }
-        state.signature = signature;
+        await publishCatalog({ connection, baseURL, apiKey: credential.key, catalog: models }, signature, revision, interruption);
       }
       interrupted = interruption();
       if (interrupted) return { status: interrupted };
       state.captured = new Set(captured);
       await persistCache(cache);
+      interrupted = interruption();
+      if (interrupted) return { status: interrupted };
       try {
         await ctx.integration.connection.status({
           integrationID: PROVIDER_ID, connection, status: undefined,
@@ -501,11 +522,11 @@ export default Plugin.define({
       return { status: 'ok', models: models.length, skipped: skipped.length };
     }
 
-    let pending;
+    let activeBatch;
     let queued;
     async function drainRefreshes() {
       while (queued) {
-        const batch = queued;
+        const batch = activeBatch = queued;
         queued = undefined;
         try {
           batch.resolve(await refresh({ reload: batch.reload, revision: credentialRevision }));
@@ -514,7 +535,7 @@ export default Plugin.define({
           batch.reject(error);
         }
       }
-      pending = undefined;
+      activeBatch = undefined;
     }
 
     function scheduleRefresh({ reload = false } = {}) {
@@ -522,7 +543,7 @@ export default Plugin.define({
       if (!queued) queued = { ...Promise.withResolvers(), reload: false };
       queued.reload ||= reload;
       const { promise } = queued;
-      pending ??= drainRefreshes();
+      if (!activeBatch) void drainRefreshes();
       return promise;
     }
 
@@ -564,7 +585,6 @@ export default Plugin.define({
 
     // Observe credentials, account switches and llama.cpp steps. The first token
     // triggers one capability refresh per model so /props can report its levels.
-    const controller = new AbortController();
     const sessionModels = new Map();
     void (async () => {
       try {
@@ -577,7 +597,7 @@ export default Plugin.define({
             'session.step.first-token',
             'session.deleted',
           ],
-          signal: controller.signal,
+          signal: lifecycle.signal,
         })) {
           if (closing) break;
           const detail = event.data;
@@ -610,7 +630,7 @@ export default Plugin.define({
           void scheduleRefresh().catch(() => {});
         }
       } catch (error) {
-        if (!controller.signal.aborted)
+        if (!lifecycle.signal.aborted)
           console.warn(`[opencode-llamacpp-v2] Suscripción a eventos: ${String(error)}`);
       }
     })();
@@ -620,11 +640,12 @@ export default Plugin.define({
     await scheduleRefresh().catch(() => {});
     return async () => {
       closing = true;
+      activeBatch?.resolve({ status: 'closing' });
       queued?.resolve({ status: 'closing' });
       queued = undefined;
       stopProgressStream();
-      controller.abort();
-      if (refreshTimer) clearInterval(refreshTimer);
+      lifecycle.abort();
+      configureTimer();
       await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose()]);
     };
   },

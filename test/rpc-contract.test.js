@@ -35,8 +35,19 @@ test('RPC de opciones con esquemas estrictos', async () => {
     assert.equal(router.methods.resetOptions.input.additionalProperties,false);
     assert.deepEqual(router.methods.resetOptions.output.required,['config','overrides','effective','defaults']);
     const apply = router.methods.applyOptions;
-    assert.equal(apply.input.additionalProperties, false);
-    assert.ok(apply.input.required.includes('operation'));
+    const validate = apply.input['~standard']?.validate;
+    assert.equal(typeof validate, 'function', 'el validador debe recibir el objeto original');
+    const reset = { operation: 'reset' };
+    const patch = { operation: 'patch', path: 'reasoning.budgets', key: 'low', value: null };
+    assert.deepEqual(validate(reset), { value: reset });
+    assert.deepEqual(validate(patch), { value: patch });
+    for (const invalid of [
+      { ...reset, typo: true },
+      { ...patch, typo: true },
+      { ...reset, path: 'fallbackContext' },
+      { operation: 'patch', path: 'fallbackContext' },
+      [],
+    ]) assert.ok(validate(invalid).issues?.length, JSON.stringify(invalid));
     assert.deepEqual(apply.output.properties.application.enum, ['applied', 'pending']);
     assert.deepEqual(apply.output.properties.snapshot, router.methods.getOptions.output);
   } finally {

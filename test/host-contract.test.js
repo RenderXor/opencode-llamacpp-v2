@@ -342,6 +342,7 @@ async function withRouterHost(run, { sse = false } = {}) {
       get: async key => host.storage.get(key),
       set: async (key, value) => {
         if (host.failStorage) throw new Error('Disco no disponible');
+        await host.beforeWrite?.(key, value);
         host.storage.set(key, value);
       },
       remove: async key => host.storage.delete(key),
@@ -362,9 +363,11 @@ async function withRouterHost(run, { sse = false } = {}) {
           host.failPublication = false;
           throw new Error('Publicación no disponible');
         }
+        await host.beforePublication?.();
         let provider;
         render({ add: value => { provider = value; } });
         host.publications.push(provider);
+        await host.afterPublication?.();
       },
     },
     command: { transform: async callback => {
@@ -469,6 +472,51 @@ test('el cierre descarta el resultado en curso y no inicia el refresco pendiente
   });
 });
 
+test('el cierre resuelve la tanda activa sin esperar la respuesta del router', async () => {
+  await withRouterHost(async host => {
+    const response = Promise.withResolvers();
+    let signal;
+    host.list = (_, request) => {
+      signal = request.signal;
+      return response.promise;
+    };
+    let settled = false;
+    const manual = host.refresh().then(() => { settled = true; });
+    await nextTurn();
+    await host.close();
+    await nextTurn();
+    const completedOnClose = settled;
+    const abortedOnClose = signal.aborted;
+    response.resolve(routerReply('stale-model'));
+    await manual;
+    assert.equal(completedOnClose, true);
+    assert.equal(abortedOnClose, true);
+    assert.deepEqual(host.notices, []);
+  });
+});
+
+test('el cierre no rearma el reloj ni ejecuta escrituras pendientes', async t => {
+  const timer = t.mock.method(globalThis, 'setInterval', () => ({}));
+  await withRouterHost(async host => {
+    const entered = Promise.withResolvers();
+    const written = Promise.withResolvers();
+    host.beforeWrite = () => {
+      entered.resolve();
+      return written.promise;
+    };
+    const first = host.rpc.applyOptions({ operation: 'patch', path: 'refreshIntervalSeconds', value: 30 });
+    await entered.promise;
+    const second = host.rpc.applyOptions({ operation: 'patch', path: 'maxOutputTokens', value: 777 });
+    const secondResult = second.then(() => 'saved', () => 'closed');
+    await host.close();
+    written.resolve();
+    assert.equal((await first).application, 'pending');
+    assert.equal(await secondResult, 'closed');
+    assert.equal(timer.mock.callCount(), 0);
+    assert.deepEqual(host.storage.get(optionsKey(undefined)).values, { refreshIntervalSeconds: 30 });
+  });
+});
+
 test('publica cero modelos cuando el inventario es válido pero está vacío o filtrado', async () => {
   await withRouterHost(async host => {
     host.list = () => routerReply();
@@ -509,6 +557,58 @@ test('reintenta publicar el mismo catálogo si provider.reload falló', async ()
     await host.refresh();
     assert.equal(host.publications.at(-1).models[0].id, 'new-model');
     assert.equal(host.notices.at(-1).data.variant, 'success');
+  });
+});
+
+test('no expone un candidato invalidado por una rotación antes del transform', async () => {
+  await withRouterHost(async host => {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    host.beforePublication = () => {
+      entered.resolve();
+      return resume.promise;
+    };
+    host.list = () => routerReply('stale-model');
+    const refresh = host.refresh();
+    await entered.promise;
+    host.key = 'rotated';
+    host.list = () => ({ ok: false, status: 503 });
+    await host.emit('credential.updated');
+    resume.resolve();
+    await refresh;
+    await nextTurn();
+    assert.equal(host.publications.some(item => item?.models.some(model => model.id === 'stale-model')), false);
+    assert.equal(host.publications.at(-1)?.models[0].id, 'a-model');
+  });
+});
+
+test('retira un catálogo no confirmado si el host ya lo reconstruyó', async () => {
+  await withRouterHost(async host => {
+    host.list = () => routerReply('unconfirmed-model');
+    host.afterPublication = () => {
+      host.afterPublication = undefined;
+      throw new Error('Fallo después de reconstruir el registro');
+    };
+    await host.refresh();
+    assert.equal(host.notices.at(-1).data.variant, 'error');
+    host.list = () => ({ ok: false, status: 503 });
+    await host.refresh();
+    assert.equal(host.publications.at(-1)?.models[0].id, 'a-model');
+  });
+});
+
+test('restaura el catálogo confirmado si la revisión cambia tras ejecutar el transform', async () => {
+  await withRouterHost(async host => {
+    host.list = () => routerReply('unconfirmed-model');
+    host.afterPublication = async () => {
+      host.afterPublication = undefined;
+      host.key = 'rotated';
+      host.list = () => ({ ok: false, status: 503 });
+      await host.emit('credential.updated');
+    };
+    await host.refresh();
+    await nextTurn();
+    assert.equal(host.publications.at(-1)?.models[0].id, 'a-model');
   });
 });
 
