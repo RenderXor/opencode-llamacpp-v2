@@ -394,7 +394,7 @@ Para cada entrada de `GET /models`, el plugin aplica estas reglas:
 - **Presupuestos**: si el nivel tiene presupuesto, el variant añade `body.reasoning_budget_tokens`.
 - **Fecha**: se ignora `created`, porque en el router representa la hora de la petición, no la fecha de publicación del modelo.
 
-El contexto explícito, el efectivo total, el medido y el fallback se dividen entre slots cuando `--parallel` es mayor que 1 y el KV no es unificado. Los contextos por slot (`/props`, `meta.n_ctx`, `context_length`) no se dividen. `context_length` es una cota del GGUF: si `--fit` reduce el contexto al cargar, `/props` publica el valor real en el siguiente refresco.
+El contexto explícito, el efectivo total, el medido, el entrenado y el fallback se dividen entre slots cuando `--parallel` es mayor que 1 y el KV no es unificado. Los contextos por slot (`/props`, `meta.n_ctx`) no se dividen. Antes de cargar, `context_length` permite estimar el contexto por slot a partir del GGUF; tras la carga, `/props` da el valor efectivo, incluido cualquier ajuste de `--fit`.
 
 ## Aviso en la TUI
 
@@ -994,7 +994,7 @@ For each `GET /models` entry, the plugin applies these rules:
 - **Budgets**: if the level has a budget, the variant adds `body.reasoning_budget_tokens`.
 - **Date**: `created` is ignored, because in the router it represents the request time, not the model publication date.
 
-The explicit context, the total effective context, the measured context and the fallback are divided across slots when `--parallel` is greater than 1 and the KV cache is not unified. Per-slot contexts (`/props`, `meta.n_ctx`, `context_length`) are not divided. `context_length` is a GGUF bound: if `--fit` reduces the context at load time, `/props` publishes the real value on the next refresh.
+Explicit, total effective, measured, trained and fallback contexts are divided across slots when `--parallel` is greater than 1 and the KV cache is not unified. Per-slot contexts (`/props`, `meta.n_ctx`) are not divided. Before loading, `context_length` provides a per-slot estimate based on the GGUF metadata; after loading, `/props` reports the effective context, including any adjustment made by `--fit`.
 
 ## TUI notice
 

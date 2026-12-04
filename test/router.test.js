@@ -116,10 +116,29 @@ test('usa el contexto entrenado cuando no hay contexto configurado', () => {
   assert.equal(result.contextSource,'trained-context');
 });
 
-test('no divide el contexto entrenado por slots porque ya es por slot', () => {
+test('divide el contexto entrenado entre cuatro slots con KV no unificado', () => {
   const model=fixture('trained-parallel',0,32768);
-  model.status.args=['llama-server','--parallel','4'];
+  for (const contextArgs of [[], ['--ctx-size', '0']]) {
+    model.status.args=['llama-server',...contextArgs,'--parallel','4','--no-kv-unified','--fit','off'];
+    const result=mapModel(model);
+    assert.equal(result.context,8192);
+    assert.equal(result.output,8192);
+  }
+});
+
+test('reconoce el alias negativo posterior a -kvu', () => {
+  const model=fixture('trained-parallel',0,32768);
+  model.status.args=['llama-server','--parallel','4','-kvu','-no-kvu'];
+  assert.equal(mapModel(model).context,8192);
+});
+
+test('no divide el contexto entrenado con KV unificado ni el valor por slot de /props', () => {
+  const model=fixture('trained-parallel',0,32768);
+  model.status.args=['llama-server','--parallel','4','-kvu'];
   assert.equal(mapModel(model).context,32768);
+  model.status.value='loaded';
+  model.status.args=['llama-server','--parallel','4','--no-kv-unified'];
+  assert.equal(mapModel(model,{props:{[model.id]:{nCtx:8192,slots:4}}}).context,8192);
 });
 
 test('usa memory.max.n_ctx medido y lo divide por slots si el KV no es unificado', () => {
