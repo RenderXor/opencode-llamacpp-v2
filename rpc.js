@@ -58,6 +58,32 @@ export const LlamacppRouter = Rpc.define({
       output: OPTIONS_SNAPSHOT,
     },
     resetOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
+    applyOptions: {
+      input: {
+        type: 'object',
+        properties: {
+          operation: { type: 'string', enum: ['patch', 'reset'] },
+          path: {
+            type: 'string',
+            enum: ['maxOutputTokens', 'fallbackContext', 'refreshIntervalSeconds',
+              'reasoning.enabled', 'reasoning.cache', 'reasoning.levels', 'reasoning.models', 'reasoning.budgets'],
+          },
+          key: { type: 'string' },
+          value: { anyOf: [{ type: 'number' }, { type: 'boolean' }, LEVELS, { type: 'null' }] },
+        },
+        required: ['operation'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: {
+          snapshot: OPTIONS_SNAPSHOT,
+          application: { type: 'string', enum: ['applied', 'pending'] },
+        },
+        required: ['snapshot', 'application'],
+        additionalProperties: false,
+      },
+    },
   },
   events: {
     toast: {

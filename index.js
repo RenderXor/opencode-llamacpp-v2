@@ -6,7 +6,7 @@ import { parseProgressEvent } from './lib/progress.js';
 import { readSSE } from './lib/sse.js';
 import {
   pluginOptions, mergeOptions, editableOptions, overridesFrom, sanitizeOverrides,
-  encodeOverrides, decodeOverrides, locationKey, sanitizeEditable,
+  encodeOverrides, decodeOverrides, locationKey, sanitizeEditable, patchEditable,
 } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 
@@ -219,10 +219,11 @@ export default Plugin.define({
     }
 
     async function refreshWithOptions() {
-      if (pending) {
-        try { await pending; } catch { /* scheduleRefresh already logs the error. */ }
-      }
-      try { await scheduleRefresh(); } catch { /* scheduleRefresh already logs the error. */ }
+      const result = await scheduleRefresh().catch(() => undefined);
+      return {
+        snapshot: optionsSnapshot(),
+        application: result?.status === 'ok' ? 'applied' : 'pending',
+      };
     }
 
     let applyChain = Promise.resolve();
@@ -239,8 +240,7 @@ export default Plugin.define({
       state.overrides = patch;
       state.options = pluginOptions(mergeOptions(configOptions, patch));
       configureTimer();
-      await refreshWithOptions();
-      return optionsSnapshot();
+      return refreshWithOptions();
     }
 
     async function clearOptions() {
@@ -250,8 +250,7 @@ export default Plugin.define({
       state.overrides = {};
       state.options = pluginOptions(configOptions);
       configureTimer();
-      await refreshWithOptions();
-      return optionsSnapshot();
+      return refreshWithOptions();
     }
 
     const rpc = await ctx.rpc.register(LlamacppRouter, {
@@ -259,9 +258,16 @@ export default Plugin.define({
       updateOptions: async input => {
         const next = input?.options;
         if (!next || typeof next !== 'object') return optionsSnapshot();
-        return queueOptions(() => saveOptions(next));
+        return queueOptions(async () => (await saveOptions(next)).snapshot);
       },
-      resetOptions: () => queueOptions(() => clearOptions()),
+      resetOptions: () => queueOptions(async () => (await clearOptions()).snapshot),
+      applyOptions: async input => {
+        if (input?.operation === 'reset' && Object.keys(input).length === 1) {
+          return queueOptions(clearOptions);
+        }
+        if (input?.operation !== 'patch') throw new Error('Operación de opciones no válida');
+        return queueOptions(() => saveOptions(patchEditable(editableOptions(state.options), configEditable, input)));
+      },
     });
 
     async function notify(payload) {

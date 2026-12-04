@@ -43,7 +43,7 @@ function scripted(script) {
   };
 }
 
-function harness(script, { snapshot = baseSnapshot(), rejectGet = false } = {}) {
+function harness(script, { snapshot = baseSnapshot(), rejectGet = false, application = 'applied' } = {}) {
   const dialog = scripted(script);
   const updates = [];
   const resets = [];
@@ -54,15 +54,10 @@ function harness(script, { snapshot = baseSnapshot(), rejectGet = false } = {}) 
       if (rejectGet) throw new Error('sin conexión');
       return current;
     },
-    updateOptions: async input => {
-      updates.push(input);
-      current = { ...current, effective: input.options };
-      return current;
-    },
-    resetOptions: async () => {
-      resets.push(true);
-      current = snapshot;
-      return current;
+    applyOptions: async input => {
+      if (input.operation === 'reset') resets.push(input);
+      else updates.push(input);
+      return { snapshot: current, application };
     },
   };
   return { dialog, updates, resets, toasts, rpc };
@@ -96,21 +91,21 @@ test('editar maxOutputTokens envía el cambio', async () => {
   const harnessed = harness(['maxOutputTokens', '4096', undefined]);
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
-  assert.equal(harnessed.updates[0].options.maxOutputTokens, 4096);
+  assert.deepEqual(harnessed.updates[0], { operation: 'patch', path: 'maxOutputTokens', value: 4096 });
   assert.equal(harnessed.toasts.at(-1).variant, 'success');
 });
 
-test('un número inválido no llama a updateOptions', async () => {
+test('un número inválido no envía un parche', async () => {
   const harnessed = harness(['maxOutputTokens', 'abc', undefined]);
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 0);
   assert.equal(harnessed.dialog.calls.filter(call => call.kind === 'alert').length, 1);
 });
 
-test('Restablecer llama a resetOptions', async () => {
+test('Restablecer envía la operación reset', async () => {
   const harnessed = harness(['reset', undefined]);
   await menu(harnessed);
-  assert.equal(harnessed.resets.length, 1);
+  assert.deepEqual(harnessed.resets, [{ operation: 'reset' }]);
   assert.equal(harnessed.toasts[0].message, 'Opciones restablecidas');
 });
 
@@ -127,14 +122,14 @@ test('limpiar los niveles envía un array vacío explícito', async () => {
   const harnessed = harness(['reasoning.levels', 'level:low', '__done', undefined], { snapshot });
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
-  assert.deepEqual(harnessed.updates[0].options.reasoning.levels, []);
+  assert.deepEqual(harnessed.updates[0].value, []);
 });
 
 test('editar un booleano aplica el cambio', async () => {
   const harnessed = harness(['reasoning.enabled', 'off', undefined]);
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
-  assert.equal(harnessed.updates[0].options.reasoning.enabled, false);
+  assert.equal(harnessed.updates[0].value, false);
 });
 
 test('abrir los niveles de un modelo sin cambios no crea overrides', async () => {
@@ -147,7 +142,9 @@ test('cambiar los niveles de un modelo los guarda', async () => {
   const harnessed = harness(['reasoning.models', 'm1', '__add', 'high', '__done', undefined]);
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
-  assert.deepEqual(harnessed.updates[0].options.reasoning.models, { m1: ['high'] });
+  assert.deepEqual(harnessed.updates[0], {
+    operation: 'patch', path: 'reasoning.models', key: 'm1', value: ['high'],
+  });
 });
 
 test('un prompt vacío cancela sin alertar', async () => {
@@ -164,7 +161,9 @@ test('limpiar un modelo restaura el valor de opencode.json', async () => {
   const harnessed = harness(['reasoning.models', 'm1', 'level:low', '__done', undefined], { snapshot });
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
-  assert.deepEqual(harnessed.updates[0].options.reasoning.models, { m1: ['high'] });
+  assert.deepEqual(harnessed.updates[0], {
+    operation: 'patch', path: 'reasoning.models', key: 'm1', value: null,
+  });
 });
 
 test('sin listado de modelos ofrece los de la config', async () => {
@@ -223,5 +222,14 @@ test('editar presupuestos guarda los tokens', async () => {
   const harnessed = harness(['reasoning.budgets', 'high', '2048', undefined], { snapshot });
   await menu(harnessed);
   assert.equal(harnessed.updates.length, 1);
-  assert.equal(harnessed.updates[0].options.reasoning.budgets.high, 2048);
+  assert.deepEqual(harnessed.updates[0], {
+    operation: 'patch', path: 'reasoning.budgets', key: 'high', value: 2048,
+  });
+});
+
+test('avisa cuando el guardado queda pendiente de aplicar al catálogo', async () => {
+  const harnessed = harness(['maxOutputTokens', '1024', undefined], { application: 'pending' });
+  await menu(harnessed);
+  assert.equal(harnessed.toasts.at(-1).variant, 'warning');
+  assert.match(harnessed.toasts.at(-1).message, /guardadas.*pendiente/i);
 });

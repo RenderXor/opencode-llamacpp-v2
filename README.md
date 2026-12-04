@@ -365,7 +365,7 @@ Precedencia: configuración global → `opencode.json` del proyecto → override
 
 El menú muestra los ocho parámetros con su valor efectivo y su origen (`config`, `modificado` o `por defecto`). Los números se validan antes de enviarse: `refreshIntervalSeconds` acepta `0` o de `30` a `86400`. Los niveles se editan con toggles y un campo para añadir niveles nuevos. En `reasoning.models` se elige primero el modelo y después sus niveles; si los vacías, se recupera el valor de `opencode.json` para ese modelo. En `reasoning.budgets` se elige el nivel y se indican los tokens; dejarlo vacío quita el presupuesto.
 
-Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si el servidor no responde, el error aparece como aviso y no se guarda nada. Los overrides son por proyecto: abrir el mismo proyecto desde otro directorio o worktree conserva los mismos valores.
+Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si falla el guardado, se muestra un error. Si las opciones se guardan pero falla la actualización del router, la TUI avisa de que el catálogo queda pendiente. Los valores se aplican en el siguiente refresco correcto; puedes forzarlo con `/llamacpp-refresh`. Los overrides son por proyecto: abrir el mismo proyecto desde otro directorio o worktree conserva los mismos valores.
 
 Los cambios se aplican al momento: se recalcula el catálogo y se recargan los límites. Una sesión abierta puede necesitar reseleccionar el modelo o el variant después de desactivar los niveles de razonamiento.
 
@@ -400,7 +400,7 @@ El contexto explícito, el efectivo total, el medido, el entrenado y el fallback
 
 `/llamacpp-refresh` utiliza un contrato RPC (`rpc.js`) y una parte TUI (`tui.js`). El servidor emite un evento `toast` con el resultado del refresco y la TUI lo convierte en un aviso mediante `ui.toast.show`.
 
-El menú de `/llamacpp-options` usa el mismo contrato con los métodos `getOptions`, `updateOptions` y `resetOptions`. La parte TUI solo muestra los diálogos; el servidor valida, persiste en `ctx.storage` y aplica los cambios.
+El menú de `/llamacpp-options` usa `getOptions` y `applyOptions`. La TUI envía solo el campo o la clave editada; el servidor valida, persiste en `ctx.storage` e indica si el catálogo ya se ha actualizado. Los métodos `updateOptions` y `resetOptions` siguen disponibles para clientes anteriores.
 
 El aviso solo se muestra al ejecutar el comando manualmente. No aparece en arranques, cambios de credencial ni refrescos periódicos. En modo headless o sin TUI, el resultado queda únicamente en el log del servidor.
 
@@ -965,7 +965,7 @@ Precedence: global configuration → project `opencode.json` → overrides saved
 
 The menu shows all eight options with their effective value and origin: the project config, a saved override, or the defaults. Numbers are validated before sending: `refreshIntervalSeconds` accepts `0` or `30` to `86400`. Levels are edited with toggles plus a field to add new levels. In `reasoning.models` you pick a model and then its levels; clearing them restores that model's `opencode.json` value. In `reasoning.budgets` you pick a level and enter the tokens; leaving it empty removes the budget.
 
-While a change is applied, the TUI shows a notice. If the server does not respond, the error appears as a notice and nothing is saved. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
+While a change is applied, the TUI shows a notice. If saving fails, it reports an error. If saving succeeds but refreshing the router fails, the TUI reports that the catalog update is pending. The next successful refresh applies the saved values; you can trigger it with `/llamacpp-refresh`. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
 
 Changes apply immediately: the catalog is recalculated and limits are reloaded. An open session may need to reselect the model or variant after disabling reasoning levels.
 
@@ -1000,7 +1000,7 @@ Explicit, total effective, measured, trained and fallback contexts are divided a
 
 `/llamacpp-refresh` uses an RPC contract (`rpc.js`) and a TUI part (`tui.js`). The server emits a `toast` event with the refresh result and the TUI turns it into a notice through `ui.toast.show`.
 
-The `/llamacpp-options` menu uses the same contract with the `getOptions`, `updateOptions` and `resetOptions` methods. The TUI part only renders the dialogs; the server validates, persists to `ctx.storage` and applies the changes.
+The `/llamacpp-options` menu uses `getOptions` and `applyOptions`. The TUI sends only the edited field or key; the server validates it, persists to `ctx.storage`, and reports whether the catalog has been updated. `updateOptions` and `resetOptions` remain available to older clients.
 
 The notice is only shown when the command is run manually. It does not appear on startup, credential changes or periodic refreshes. In headless mode or without a TUI, the result only goes to the server log.
 

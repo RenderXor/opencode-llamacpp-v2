@@ -237,7 +237,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(toastEvents()[1].data.variant,'success');
 
     // Options over RPC: read, update, reset and last-write-wins.
-    assert.deepEqual(Object.keys(handlers).sort(),['getOptions','resetOptions','updateOptions']);
+    assert.deepEqual(Object.keys(handlers).sort(),['applyOptions','getOptions','resetOptions','updateOptions']);
     const key=optionsKey(undefined);
     const initial=await handlers.getOptions({});
     assert.equal(initial.effective.maxOutputTokens,65536);
@@ -325,7 +325,7 @@ async function withRouterHost(run) {
   const originalFetch = globalThis.fetch;
   const host = {
     account: 'a', key: 'original', requests: [], publications: [], notices: [],
-    list: async () => routerReply('a-model'),
+    list: async () => routerReply('a-model'), storage: new Map(),
   };
   const events = [];
   let wake;
@@ -337,6 +337,15 @@ async function withRouterHost(run) {
   const registration = { dispose: async () => {} };
   let render;
   const ctx = {
+    options: { maxOutputTokens: 2048 },
+    storage: {
+      get: async key => host.storage.get(key),
+      set: async (key, value) => {
+        if (host.failStorage) throw new Error('Disco no disponible');
+        host.storage.set(key, value);
+      },
+      remove: async key => host.storage.delete(key),
+    },
     integration: {
       transform: async () => registration,
       reload: async () => {},
@@ -492,5 +501,55 @@ test('reintenta publicar el mismo catálogo si provider.reload falló', async ()
     await host.refresh();
     assert.equal(host.publications.at(-1).models[0].id, 'new-model');
     assert.equal(host.notices.at(-1).data.variant, 'success');
+  });
+});
+
+test('dos clientes pueden editar campos y claves distintas sin pisarse', async () => {
+  await withRouterHost(async host => {
+    await Promise.all([
+      host.rpc.applyOptions({ operation: 'patch', path: 'maxOutputTokens', value: 1024 }),
+      host.rpc.applyOptions({ operation: 'patch', path: 'fallbackContext', value: 16384 }),
+      host.rpc.applyOptions({ operation: 'patch', path: 'reasoning.budgets', key: 'low', value: 512 }),
+      host.rpc.applyOptions({ operation: 'patch', path: 'reasoning.budgets', key: 'high', value: 8192 }),
+    ]);
+    const { effective } = await host.rpc.getOptions({});
+    assert.equal(effective.maxOutputTokens, 1024);
+    assert.equal(effective.fallbackContext, 16384);
+    assert.deepEqual(effective.reasoning.budgets, { low: 512, high: 8192 });
+  });
+});
+
+test('una opción guardada queda pendiente tras un 503 y se aplica al recuperarse el router', async () => {
+  await withRouterHost(async host => {
+    host.list = () => ({ ok: false, status: 503 });
+    const updated = await host.rpc.applyOptions({ operation: 'patch', path: 'maxOutputTokens', value: 1024 });
+    assert.equal(updated.application, 'pending');
+    assert.equal(updated.snapshot.effective.maxOutputTokens, 1024);
+    assert.equal(host.storage.get(optionsKey(undefined)).values.maxOutputTokens, 1024);
+    assert.equal(host.publications.at(-1).models[0].limit.output, 2048);
+    host.list = () => routerReply('a-model');
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].limit.output, 1024);
+    host.list = () => ({ ok: false, status: 503 });
+    const reset = await host.rpc.applyOptions({ operation: 'reset' });
+    assert.equal(reset.application, 'pending');
+    assert.equal(reset.snapshot.effective.maxOutputTokens, 2048);
+    assert.equal(host.storage.has(optionsKey(undefined)), false);
+  });
+});
+
+test('un parche inválido o un fallo de almacenamiento no cambia las opciones', async () => {
+  await withRouterHost(async host => {
+    for (const patch of [
+      { path: 'reasoning.unknown', value: true },
+      { path: 'maxOutputTokens', value: '1024' },
+      { path: 'fallbackContext', value: 1024, key: 'wrong' },
+      { path: 'reasoning.budgets', value: 1024 },
+    ]) await assert.rejects(host.rpc.applyOptions({ operation: 'patch', ...patch }), /opción/i);
+    host.failStorage = true;
+    await assert.rejects(host.rpc.applyOptions({ operation: 'patch', path: 'maxOutputTokens', value: 777 }), /Disco/);
+    assert.equal(host.storage.has(optionsKey(undefined)), false);
+    assert.equal((await host.rpc.getOptions({})).effective.maxOutputTokens, 2048);
+    assert.equal(host.publications.at(-1).models[0].limit.output, 2048);
   });
 });

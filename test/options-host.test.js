@@ -50,6 +50,10 @@ test('las opciones funcionan sin ctx.storage', async () => {
     const reset=await handlers.resetOptions({});
     assert.equal(reset.effective.maxOutputTokens,1000);
     assert.deepEqual(reset.overrides,{});
+
+    const saved=await handlers.applyOptions({operation:'patch',path:'maxOutputTokens',value:2048});
+    assert.equal(saved.application,'pending','sin conexión no hay un catálogo al que aplicar el cambio');
+    assert.equal(saved.snapshot.effective.maxOutputTokens,2048);
   } finally {
     if(cleanup) await cleanup();
     await unlink(tmp).catch(()=>{});

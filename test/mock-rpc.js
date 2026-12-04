@@ -1,7 +1,7 @@
 // Only for offline contract tests. Never imported by the actual plugin.
 export const LlamacppRouter = {
   id: 'opencode-llamacpp-v2',
-  methods: { getOptions: {}, updateOptions: {}, resetOptions: {} },
+  methods: { getOptions: {}, updateOptions: {}, resetOptions: {}, applyOptions: {} },
   events: {
     toast: {
       schema: {
