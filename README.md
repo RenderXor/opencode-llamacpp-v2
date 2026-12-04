@@ -245,6 +245,7 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 - `/llamacpp-refresh` consulta `/models?reload=1`, recarga las fuentes del router y actualiza el catálogo.
 - `/llamacpp-options` abre un menú con todas las opciones, las aplica en caliente y guarda los cambios por proyecto.
 - Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
+- Si el router devuelve un catálogo válido vacío o todos sus modelos se omiten, se retiran los modelos anteriores del selector.
 - Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
 
 ## Progreso de carga
@@ -844,6 +845,7 @@ The models will appear in the OpenCode model selector. To force an update after 
 - `/llamacpp-refresh` queries `/models?reload=1`, reloads the router sources and updates the catalog.
 - `/llamacpp-options` opens a menu with every option, applies changes immediately and saves them per project.
 - If the server stops responding temporarily, the last valid inventory for the same connection is kept.
+- If the router returns a valid empty catalog or all its models are skipped, the previous models are removed from the selector.
 - When the account or connection changes, the previous inventory is no longer shown.
 
 ## Load progress

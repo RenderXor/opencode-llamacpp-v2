@@ -392,7 +392,6 @@ export default Plugin.define({
       if (interrupted) return { status: interrupted };
       const identity = connectionKey(connection);
       if (identity !== state.active) {
-        state.active = identity;
         state.snapshot = null;
         state.signature = null;
         state.server = null;
@@ -400,6 +399,7 @@ export default Plugin.define({
         stopProgressStream();
         state.captured.clear();
         await ctx.provider.reload(); // Remove the previous account's catalog immediately.
+        state.active = identity;
       }
       if (!connection) {
         stopProgressStream();
@@ -462,18 +462,25 @@ export default Plugin.define({
       if (interrupted) return { status: interrupted };
       if (connectionKey(stillActive) !== identity) return { status: 'stale' };
       const { models, skipped, cache, captured } = catalog;
-      if (!models.length) throw new Error('No hay modelos de texto con contexto fijo verificable en /models');
-      state.captured = new Set(captured);
 
       const keyHash = createHash('sha256').update(credential.key).digest('hex');
       const signature = JSON.stringify({ identity, baseURL, keyHash, models });
       if (signature !== state.signature) {
+        const previous = state.snapshot;
         state.snapshot = { connection, baseURL, apiKey: credential.key, catalog: models };
+        try {
+          await ctx.provider.reload();
+        } catch (error) {
+          state.snapshot = previous;
+          // The host may have rebuilt its registry before reporting the failure.
+          state.signature = null;
+          throw error;
+        }
         state.signature = signature;
-        await ctx.provider.reload();
       }
       interrupted = interruption();
       if (interrupted) return { status: interrupted };
+      state.captured = new Set(captured);
       await persistCache(cache);
       try {
         await ctx.integration.connection.status({
@@ -528,10 +535,10 @@ export default Plugin.define({
               return;
             }
             if (result?.status !== 'ok') return;
-            const omitted = result.skipped ? `; ${result.skipped} omitidos` : '';
+            const detail = result.skipped ? `; ${result.skipped} omitidos` : result.models === 0 ? '; inventario vacío' : '';
             await notify({
               title: 'llama.cpp',
-              message: `Catálogo actualizado: ${result.models} modelos${omitted}`,
+              message: `Catálogo actualizado: ${result.models} modelos${detail}`,
               variant: result.skipped ? 'warning' : 'success',
               duration: 4000,
             });

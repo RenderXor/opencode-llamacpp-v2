@@ -349,6 +349,10 @@ async function withRouterHost(run) {
     provider: {
       transform: async callback => { render = callback; return registration; },
       reload: async () => {
+        if (host.failPublication) {
+          host.failPublication = false;
+          throw new Error('Publicación no disponible');
+        }
         let provider;
         render({ add: value => { provider = value; } });
         host.publications.push(provider);
@@ -445,5 +449,48 @@ test('el cierre descarta el resultado en curso y no inicia el refresco pendiente
     await manual;
     assert.equal(host.requests.length, 2);
     assert.deepEqual(host.publications.at(-1)?.models.map(model => model.id), ['a-model']);
+  });
+});
+
+test('publica cero modelos cuando el inventario es válido pero está vacío o filtrado', async () => {
+  await withRouterHost(async host => {
+    host.list = () => routerReply();
+    await host.refresh();
+    assert.deepEqual(host.publications.at(-1)?.models ?? [], []);
+    assert.match(host.notices.at(-1).data.message, /0 modelos/);
+
+    host.list = () => routerReply('other-model');
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id, 'other-model');
+    host.list = () => ({ ok: true, json: async () => ({
+      data: [{ id: 'other-model', status: { value: 'incomplete' } }],
+    }) });
+    await host.refresh();
+    assert.deepEqual(host.publications.at(-1)?.models ?? [], []);
+    assert.equal(host.notices.at(-1).data.variant, 'warning');
+  });
+});
+
+test('un fallo de lectura o validación conserva el último catálogo válido', async () => {
+  await withRouterHost(async host => {
+    for (const response of [{ ok: false, status: 503 }, { ok: true, json: async () => ({}) }]) {
+      host.list = () => response;
+      await host.refresh();
+      assert.deepEqual(host.publications.at(-1).models.map(model => model.id), ['a-model']);
+      assert.equal(host.notices.at(-1).data.variant, 'error');
+    }
+  });
+});
+
+test('reintenta publicar el mismo catálogo si provider.reload falló', async () => {
+  await withRouterHost(async host => {
+    host.list = () => routerReply('new-model');
+    host.failPublication = true;
+    await host.refresh();
+    assert.equal(host.notices.at(-1).data.variant, 'error');
+    assert.equal(host.publications.at(-1).models[0].id, 'a-model');
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id, 'new-model');
+    assert.equal(host.notices.at(-1).data.variant, 'success');
   });
 });
