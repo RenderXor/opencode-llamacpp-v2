@@ -233,3 +233,32 @@ test('avisa cuando el guardado queda pendiente de aplicar al catálogo', async (
   assert.equal(harnessed.toasts.at(-1).variant, 'warning');
   assert.match(harnessed.toasts.at(-1).message, /guardadas.*pendiente/i);
 });
+
+test('el editor ofrece las variantes detectadas sin declarar niveles de reserva', async () => {
+  const harnessed = harness(['reasoning.budgets', 'low', '1024', undefined]);
+  await openOptionsMenu({
+    rpc: harnessed.rpc,
+    dialog: harnessed.dialog,
+    models: async () => [
+      { id: 'm1', variants: ['none', 'low', 'medium', 'high', 'max'] },
+      { id: 'm2', variants: ['medium', 'high'] },
+    ],
+  });
+  const select = harnessed.dialog.calls[1];
+  assert.deepEqual(select.options.options.map(option => option.value), ['none', 'low', 'medium', 'high', 'max']);
+  assert.deepEqual(harnessed.updates, [
+    { operation: 'patch', path: 'reasoning.budgets', key: 'low', value: 1024 },
+  ]);
+});
+
+test('si falla el catálogo, los presupuestos aún ofrecen los niveles locales', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.reasoning.levels = ['medium'];
+  const harnessed = harness(['reasoning.budgets', undefined, undefined], { snapshot });
+  await openOptionsMenu({
+    rpc: harnessed.rpc,
+    dialog: harnessed.dialog,
+    models: async () => { throw new Error('Catálogo no disponible'); },
+  });
+  assert.deepEqual(harnessed.dialog.calls[1].options.options.map(option => option.value), ['medium']);
+});

@@ -100,7 +100,11 @@ export default Plugin.define({
         await collection.sync(location);
         return (collection.list(location) ?? [])
           .filter(model => model.providerID === 'llama.cpp')
-          .map(model => ({ id: model.id, name: model.name ?? model.id }));
+          .map(model => ({
+            id: model.id,
+            name: model.name ?? model.id,
+            variants: (model.variants ?? []).map(variant => variant.id),
+          }));
       } catch {
         return [];
       }

@@ -29,6 +29,7 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     const slots=[];
     const layers=[];
     let getOptionsCalls=0;
+    const changes=[];
     const snapshot={
       config:{maxOutputTokens:32000,fallbackContext:0,refreshIntervalSeconds:0,reasoning:{enabled:true,cache:true,levels:[],models:{},budgets:{}}},
       overrides:{},
@@ -53,8 +54,7 @@ test('TUI registration contract shows toasts and progress and resubscribes after
           };
         }},
         getOptions:async()=>{getOptionsCalls++;return snapshot;},
-        updateOptions:async()=>snapshot,
-        resetOptions:async()=>snapshot};
+         applyOptions:async input=>{changes.push(input);return {snapshot,application:'applied'};}};
       }},
       data:{on:(name,cb)=>{
         assert.equal(name,'server.connected');
@@ -135,8 +135,28 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.equal(command.palette,true);
     assert.equal(command.group,'llama.cpp');
     assert.deepEqual(command.slash,{name:'llamacpp-options'});
+    context.data.location = {
+      default: () => ({ directory: root }),
+      model: {
+        sync: async () => {},
+        list: () => [
+          { id: 'test', providerID: 'llama.cpp', variants: [{ id: 'low' }, { id: 'medium' }] },
+          { id: 'external', providerID: 'other', variants: [{ id: 'other-private-level' }] },
+        ],
+      },
+    };
+    const choices=['reasoning.budgets','low',undefined];
+    context.ui.dialog.select=async dialog=>{
+      if(dialog.title==='Presupuestos por nivel') {
+        assert.deepEqual(dialog.options.map(option=>option.value),['low','medium']);
+      }
+      return choices.shift();
+    };
+    context.ui.dialog.alert=async()=>{choices.length=0;};
+    context.ui.dialog.prompt=async()=> '1024';
     await command.run();
     assert.equal(getOptionsCalls,1);
+    assert.deepEqual(changes,[{operation:'patch',path:'reasoning.budgets',key:'low',value:1024}]);
 
     cleanup();
     cleaned=true;
