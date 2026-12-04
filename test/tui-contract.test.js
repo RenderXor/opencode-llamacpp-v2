@@ -120,6 +120,21 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     const loaded=slots[0].render();
     assert.match(loaded.props.children,/100%/);
 
+    const progress = data => listeners.get('progress')[0]({ data });
+    progress({model:'active',status:'downloading',phase:'download',value:0.5});
+    progress({model:'other',status:'downloaded',phase:'download',value:1});
+    assert.match(slots[0].render().props.children,/active.*50%/);
+    progress({model:'active',status:'downloaded',phase:'download',value:1});
+    assert.match(slots[0].render().props.children,/active.*100%/);
+    progress({model:'active',status:'downloading',phase:'download',value:0.5});
+    progress({model:'active',status:'failed',phase:'download'});
+    assert.match(slots[0].render().props.children,/error al descargar/);
+    progress({model:'active',status:'downloading',phase:'download',value:0.5});
+    progress({model:'active',status:'incomplete',phase:'download'});
+    assert.equal(slots[0].render(),null);
+    progress({model:'active',status:'failed',phase:'load'});
+    assert.match(slots[0].render().props.children,/error al cargar/);
+
     connectedHandler();
     assert.equal(rpcCalls,2);
     assert.equal(listeners.get('toast').length,1);

@@ -6,8 +6,8 @@ import { formatProgressBar, progressPercent } from './lib/progress.js';
 
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
 const BAR_WIDTH = 10;
-const VISIBLE = new Set(['loading', 'downloading', 'loaded', 'failed']);
-const HIDE_DELAY = new Map([['loaded', 2000], ['failed', 3000], ['unloaded', 3000], ['incomplete', 3000]]);
+const VISIBLE = new Set(['loading', 'downloading', 'loaded', 'downloaded', 'failed']);
+const HIDE_DELAY = new Map([['loaded', 2000], ['downloaded', 2000], ['failed', 3000], ['unloaded', 3000], ['incomplete', 3000]]);
 
 export default Plugin.define({
   id: 'opencode-llamacpp-v2.tui',
@@ -45,6 +45,9 @@ export default Plugin.define({
       if (currentDirectory && event?.location?.directory && event.location.directory !== currentDirectory) return;
       const data = event?.data;
       if (!data || typeof data.model !== 'string' || data.status === 'reload') return;
+      const terminalDownload = data.phase === 'download' && HIDE_DELAY.has(data.status);
+      const activeProgress = progress.status === 'loading' || progress.status === 'downloading';
+      if (terminalDownload && activeProgress && (progress.model !== data.model || progress.phase !== 'download')) return;
       const value = typeof data.value === 'number' && Number.isFinite(data.value) ? data.value : undefined;
       setProgress(draft => {
         draft.model = data.model;
@@ -71,7 +74,8 @@ export default Plugin.define({
       const model = typeof progress.model === 'string' && progress.model ? progress.model : 'llama.cpp';
       const short = model.length > 22 ? `${model.slice(0, 21)}…` : model;
       if (progress.status === 'failed') {
-        return jsx('text', { fg: context.theme?.text?.base, children: `${short}: error al cargar` });
+        const action = progress.phase === 'download' ? 'descargar' : 'cargar';
+        return jsx('text', { fg: context.theme?.text?.base, children: `${short}: error al ${action}` });
       }
       const value = Number.isFinite(progress.value) ? progress.value : progress.status === 'loaded' ? 1 : undefined;
       if (value === undefined) {

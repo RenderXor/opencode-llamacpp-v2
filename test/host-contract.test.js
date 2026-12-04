@@ -316,7 +316,7 @@ const routerReply = (...ids) => ({
   json: async () => ({ data: ids.map(id => ({ id, status: { value: 'unloaded', args: ['-c', '4096'] } })) }),
 });
 
-async function withRouterHost(run) {
+async function withRouterHost(run, { sse = false } = {}) {
   const source = (await readFile(join(root, 'index.js'), 'utf8'))
     .replace("'@opencode/plugin'", "'./test/mock-opencode.js'")
     .replace("'./rpc.js'", "'./test/mock-rpc.js'")
@@ -386,7 +386,15 @@ async function withRouterHost(run) {
   globalThis.fetch = async (input, request) => {
     const url = new URL(input);
     if (url.pathname === '/props') return { ok: true, json: async () => ({ role: 'router' }) };
-    if (url.pathname === '/models/sse') return { ok: false, status: 404 };
+    if (url.pathname === '/models/sse') {
+      if (!sse) return { ok: false, status: 404 };
+      return { ok: true, body: new ReadableStream({
+        start(controller) {
+          host.progress = payload => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(payload)}\n\n`));
+          request.signal.addEventListener('abort', () => controller.close(), { once: true });
+        },
+      }) };
+    }
     host.requests.push(url);
     return host.list(url, request);
   };
@@ -552,4 +560,22 @@ test('un parche inválido o un fallo de almacenamiento no cambia las opciones', 
     assert.equal((await host.rpc.getOptions({})).effective.maxOutputTokens, 2048);
     assert.equal(host.publications.at(-1).models[0].limit.output, 2048);
   });
+});
+
+test('al terminar una descarga el plugin emite su estado y refresca los modelos', async () => {
+  await withRouterHost(async host => {
+    const cases = [
+      { event: 'download_finished', status: 'downloaded', data: {} },
+      { event: 'download_failed', status: 'failed', data: {} },
+      { event: 'download_failed', status: 'incomplete', data: { stopped: true } },
+    ];
+    for (const { event, status, data } of cases) {
+      const previous = host.requests.length;
+      host.progress({ model: 'a-model', event, data });
+      await nextTurn();
+      assert.equal(host.notices.at(-1)?.data.status, status);
+      assert.equal(host.requests.length, previous + 1);
+      assert.equal(host.requests.at(-1).searchParams.has('reload'), false);
+    }
+  }, { sse: true });
 });

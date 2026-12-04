@@ -92,6 +92,19 @@ test('parseProgressEvent agrega la descarga por fichero', () => {
   });
 });
 
+test('parseProgressEvent distingue descarga completada, fallida y pausada', () => {
+  const model = 'qwen';
+  assert.deepEqual(parseProgressEvent({ model, event: 'download_finished', data: {} }), {
+    model, event: 'download_finished', status: 'downloaded', phase: 'download', value: 1,
+  });
+  assert.deepEqual(parseProgressEvent({ model, event: 'download_failed', data: {} }), {
+    model, event: 'download_failed', status: 'failed', phase: 'download',
+  });
+  assert.deepEqual(parseProgressEvent({ model, event: 'download_failed', data: { stopped: true } }), {
+    model, event: 'download_failed', status: 'incomplete', phase: 'download',
+  });
+});
+
 test('parseProgressEvent distingue loaded, sleeping, failed y unloaded', () => {
   const base = { model: 'qwen', event: 'status_change' };
   assert.deepEqual(parseProgressEvent({ ...base, data: { status: 'loaded' } }), {
@@ -136,6 +149,19 @@ test('createSSEParser tolera fragmentos, CRLF y comentarios', () => {
   parser.push('data: {"c":3}');
   parser.flush();
   assert.deepEqual(events, [{ a: 1 }, { b: 2 }, { c: 3 }]);
+});
+
+test('createSSEParser conserva dos líneas data cuando el transporte corta un CRLF', () => {
+  const wire = ': ping\r\n\r\ndata: {"a":\r\ndata: 1}\r\n\r\ndata: INVALID\r\n\r\ndata: {"b":2}\r\n\r\n';
+  for (let split = 0; split <= wire.length; split++) {
+    const events = [];
+    const parser = createSSEParser(event => events.push(event));
+    parser.push(wire.slice(0, split));
+    parser.push('');
+    parser.push(wire.slice(split));
+    parser.flush();
+    assert.deepEqual(events, [{ a: 1 }, { b: 2 }], `corte ${split}`);
+  }
 });
 
 test('readSSE consume un ReadableStream completo', async () => {

@@ -358,6 +358,7 @@ export default Plugin.define({
               }
               delay = 1000;
               await readSSE(response.body, payload => {
+                if (controller.signal.aborted || closing) return;
                 const event = parseProgressEvent(payload);
                 if (!event) return;
                 if (event.event === 'models_reload') {
@@ -365,7 +366,8 @@ export default Plugin.define({
                   return;
                 }
                 emitProgress(event);
-                if (event.status === 'loaded' || event.status === 'unloaded' || event.status === 'sleeping' || event.status === 'failed') {
+                if (event.event === 'download_finished' || event.event === 'download_failed'
+                  || ['loaded', 'unloaded', 'sleeping', 'failed'].includes(event.status)) {
                   void scheduleRefresh().catch(() => {});
                 }
               }, controller.signal);
