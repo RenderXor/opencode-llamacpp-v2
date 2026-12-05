@@ -7,9 +7,16 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.3.1` |
+| Versión | `1.3.2` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
+
+### Novedades en 1.3.2
+
+- Los cambios de cuenta y las recargas manuales se procesan aunque ya haya un refresco en curso. Un inventario vacío válido retira los modelos anteriores del selector.
+- Los modelos no cargados con varios slots anuncian un contexto estimado por slot cuando la caché KV no es unificada.
+- `/llamacpp-options` conserva las ediciones simultáneas de opciones distintas, indica si queda pendiente actualizar el catálogo y ofrece las variantes detectadas al editar presupuestos.
+- El progreso de descarga se cierra al terminar, fallar o pausarse la descarga, y el lector SSE conserva los eventos divididos entre fragmentos.
 
 ## Qué es
 
@@ -259,6 +266,7 @@ qwen3.5-4b-mtp text_model ███░░░░░░░ 25%
 - Funciona con cargas iniciadas por OpenCode, por la WebUI o con `POST /models/load`.
 - El porcentaje se reparte entre etapas: `text_model`, `spec_model` y `mmproj_model`.
 - Las descargas agregan `done/total` de todos los ficheros.
+- Al completarse una descarga se muestra el 100 % brevemente. Si falla, se muestra un error; si se pausa, se oculta la barra.
 - Si el router no expone `/models/sse`, la barra se desactiva y el resto del plugin sigue funcionando.
 - Requiere una build de llama.cpp que emita `progress` en `status_change`; `b12631` lo hace.
 
@@ -334,7 +342,7 @@ Los modelos sin niveles ya usan presupuestos por defecto (`low=512`, `medium=204
 
 `reasoning_effort` es una pista para la plantilla Jinja, no un límite duro. Para acotar de verdad, usa un presupuesto.
 
-También puedes ajustar estos presupuestos desde `/llamacpp-options`, sin editar `opencode.json`.
+También puedes ajustarlos en `/llamacpp-options` → **Presupuestos por nivel**. El menú ofrece las variantes que el proveedor ya publica, los niveles de reserva configurados y los presupuestos guardados.
 
 ### Niveles de reserva
 
@@ -367,7 +375,7 @@ El menú muestra los ocho parámetros con su valor efectivo y su origen (`config
 
 Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si falla el guardado, se muestra un error. Si las opciones se guardan pero falla la actualización del router, la TUI avisa de que el catálogo queda pendiente. Los valores se aplican en el siguiente refresco correcto; puedes forzarlo con `/llamacpp-refresh`. Los overrides son por proyecto: abrir el mismo proyecto desde otro directorio o worktree conserva los mismos valores.
 
-Los cambios se aplican al momento: se recalcula el catálogo y se recargan los límites. Una sesión abierta puede necesitar reseleccionar el modelo o el variant después de desactivar los niveles de razonamiento.
+«Opciones aplicadas» confirma que el catálogo ya se ha actualizado. Una sesión abierta puede necesitar reseleccionar el modelo o la variante después de desactivar los niveles de razonamiento.
 
 `reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
@@ -607,9 +615,16 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.3.1` |
+| Version | `1.3.2` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
+
+### What's new in 1.3.2
+
+- Account changes and manual reloads are processed even when a refresh is already running. A valid empty inventory removes previous models from the picker.
+- Unloaded models with multiple slots advertise an estimated per-slot context when the KV cache is not unified.
+- `/llamacpp-options` preserves concurrent edits to different settings, reports pending catalog updates, and offers detected variants when editing budgets.
+- Download progress clears when a download finishes, fails, or is paused, and the SSE reader preserves events split across chunks.
 
 ## What it is
 
@@ -859,6 +874,7 @@ qwen3.5-4b-mtp text_model ███░░░░░░░ 25%
 - Works with loads started by OpenCode, by the WebUI, or with `POST /models/load`.
 - The percentage is split across stages: `text_model`, `spec_model` and `mmproj_model`.
 - Downloads aggregate `done/total` from every file.
+- Completed downloads briefly show 100%. Failed downloads show an error, and paused downloads hide the bar.
 - If the router does not expose `/models/sse`, the bar is disabled and the rest of the plugin keeps working.
 - Requires a llama.cpp build that emits `progress` in `status_change`; `b12631` does.
 
@@ -934,7 +950,7 @@ Models without levels already use default budgets (`low=512`, `medium=2048`, `hi
 
 `reasoning_effort` is a hint for the Jinja template, not a hard limit. To enforce a limit, use a budget.
 
-These budgets can also be adjusted from `/llamacpp-options`, without editing `opencode.json`.
+You can also adjust them in `/llamacpp-options` → **Budgets per level**. The menu offers variants already published by the provider, configured fallback levels, and saved budgets.
 
 ### Fallback levels
 
@@ -967,7 +983,7 @@ The menu shows all eight options with their effective value and origin: the proj
 
 While a change is applied, the TUI shows a notice. If saving fails, it reports an error. If saving succeeds but refreshing the router fails, the TUI reports that the catalog update is pending. The next successful refresh applies the saved values; you can trigger it with `/llamacpp-refresh`. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
 
-Changes apply immediately: the catalog is recalculated and limits are reloaded. An open session may need to reselect the model or variant after disabling reasoning levels.
+“Opciones aplicadas” confirms that the catalog has been updated. An open session may need to reselect the model or variant after disabling reasoning levels.
 
 `reasoning: false` is equivalent to `reasoning.enabled: false`: it disables variant publishing, but the plugin still reads `/props` for tools and context.
 
