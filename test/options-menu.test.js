@@ -179,6 +179,7 @@ test('Autocompletar pide un repositorio solo si la búsqueda no aporta valores',
     };
   };
   await menu(h);
+  assert.match(h.dialog.calls.find(call => call.kind === 'alert').options.message, /No se encontr/);
   assert.equal(attempts, 2);
   assert.deepEqual(h.updates, [{
     operation: 'patch', path: 'sampling.import', key: 'm1',

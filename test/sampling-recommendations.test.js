@@ -157,6 +157,27 @@ test('una URL directa evita la búsqueda y una búsqueda sin resultados no inven
   }), /Hugging Face/);
 });
 
+test('no mezcla repositorios comunitarios si la ficha principal no ofrece valores', async () => {
+  const readmes = [];
+  const result = await fetchSamplingRecommendations({
+    model: 'first',
+    request: fakeHub(url => {
+      if (url.pathname === '/api/models') {
+        return [
+          { id: 'acme/First-GGUF', tags: [] },
+          { id: 'acme/Second-GGUF', tags: [] },
+        ];
+      }
+      if (url.pathname.endsWith('/raw/main/README.md')) readmes.push(url.pathname);
+      if (url.pathname === '/acme/First-GGUF/raw/main/README.md') return 'No official sampling guidance.';
+      if (url.pathname === '/acme/Second-GGUF/raw/main/README.md') return official;
+      return undefined;
+    }),
+  });
+  assert.deepEqual(result.profiles, {});
+  assert.deepEqual(readmes, ['/acme/First-GGUF/raw/main/README.md']);
+});
+
 test('el prompt del asistente ordena los modos y exige JSON sin conjeturas', () => {
   const prompt = assistantPrompt('acme/model', parseCard(prose).evidence);
   assert.match(prompt, /acme\/model/);
