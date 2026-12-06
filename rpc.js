@@ -5,19 +5,22 @@ const EMPTY = { type: 'object', additionalProperties: false };
 const LEVELS = { type: 'array', items: { type: 'string' } };
 const MODELS = { type: 'object', additionalProperties: LEVELS };
 const BUDGETS = { type: 'object', additionalProperties: { type: 'number' } };
-const SAMPLING_VALUES = {
+const samplingValuesSchema = value => ({
   type: 'object',
-  properties: Object.fromEntries(Object.keys(SAMPLING_FIELDS).map(field => [field, { type: 'number' }])),
+  properties: Object.fromEntries(Object.keys(SAMPLING_FIELDS).map(field => [field, value])),
   additionalProperties: false,
-};
-const SAMPLING = {
+});
+const samplingSchema = values => ({
   type: 'object',
   additionalProperties: {
     type: 'object',
-    properties: Object.fromEntries(Object.keys(SAMPLING_MODES).map(mode => [mode, SAMPLING_VALUES])),
+    properties: Object.fromEntries(Object.keys(SAMPLING_MODES).map(mode => [mode, values])),
     additionalProperties: false,
   },
-};
+});
+const SAMPLING_VALUES = samplingValuesSchema({ type: 'number' });
+const SAMPLING = samplingSchema(SAMPLING_VALUES);
+const SAMPLING_OVERRIDES = samplingSchema(samplingValuesSchema({ anyOf: [{ type: 'number' }, { type: 'null' }] }));
 const REASONING = {
   type: 'object',
   properties: {
@@ -44,7 +47,7 @@ const EDITABLE_FULL = {
 };
 const EDITABLE_PARTIAL = {
   type: 'object',
-  properties: EDITABLE_PROPERTIES,
+  properties: { ...EDITABLE_PROPERTIES, sampling: SAMPLING_OVERRIDES },
   additionalProperties: false,
 };
 const OPTIONS_SNAPSHOT = {

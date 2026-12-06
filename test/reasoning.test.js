@@ -121,6 +121,21 @@ test('parseProps devuelve null cuando no hay datos útiles', () => {
   assert.equal(parseProps({ default_generation_settings: {} }), null);
 });
 
+test('la caché invalida el muestreo al cambiar el preset y conserva los esfuerzos', () => {
+  const model = { id: 'm', status: { preset: 'model = m.gguf\ntemp = 0.7' } };
+  const updated = { id: 'm', status: { preset: 'model = m.gguf\ntemp = 0.2' } };
+  const baseURL = 'http://localhost:8080/v1';
+  const entries = { [cacheKey(baseURL, model.id)]: {
+    fingerprint: presetFingerprint(model),
+    samplingFingerprint: 'valor-anterior',
+    sampling: { temperature: 0.7 },
+    levels: ['high'],
+  } };
+  const cached = cachedCaps(updated, baseURL, entries);
+  assert.deepEqual(cached.levels, ['high']);
+  assert.equal(cached.sampling, undefined);
+});
+
 test('variantsFor publica niveles con presupuesto cuando solo hay enable_thinking', () => {
   assert.deepEqual(
     variantsFor('qwen', { supports: false, levels: [], rejected: [], thinking: true }, {}),

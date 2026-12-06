@@ -88,6 +88,16 @@ test('el muestreo muestra el valor del servidor y guarda un único campo para no
   }]);
 });
 
+test('el muestreo permite confirmar sin cambios un valor precargado en notación científica', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.samplingModels = [{ id: 'm1', name: 'Modelo 1', hasNone: true, defaults: { min_p: 1e-7 } }];
+  const h = harness(['sampling', 'm1', 'noThinking', 'min_p', '1e-7'], { snapshot });
+  await menu(h);
+  assert.equal(h.dialog.calls[4].options.value, '1e-7');
+  assert.ok(!h.dialog.calls.some(call => call.kind === 'alert'));
+  assert.deepEqual(h.updates, []);
+});
+
 test('toggleLevel añade y quita sin duplicar', () => {
   assert.deepEqual(toggleLevel(['low'], 'high'), ['low', 'high']);
   assert.deepEqual(toggleLevel(['low', 'high'], 'low'), ['high']);

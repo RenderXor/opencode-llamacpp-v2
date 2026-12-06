@@ -29,6 +29,24 @@ test('aplica los valores por defecto si no hay opciones', () => {
   assert.deepEqual(pluginOptions({}), defaults);
 });
 
+test('el muestreo guarda solo los cambios y hereda la configuración actual campo a campo', () => {
+  const config = { sampling: { qwen: { thinking: { temperature: 1 }, noThinking: { top_p: 0.8, min_p: 0.1 } } } };
+  const base = editableOptions(pluginOptions(config));
+  const edited = editableOptions(pluginOptions(config));
+  edited.sampling.qwen.thinking.temperature = 0.7;
+  delete edited.sampling.qwen.noThinking.min_p;
+  const saved = decodeOverrides(encodeOverrides(overridesFrom(base, edited)));
+  assert.deepEqual(saved, { sampling: { qwen: { thinking: { temperature: 0.7 }, noThinking: { min_p: null } } } });
+  const revised = { sampling: {
+    qwen: { thinking: { temperature: 1, top_k: 20 }, noThinking: { top_p: 0.6, min_p: 0.15 } },
+    other: { thinking: { temperature: 1.1 } },
+  } };
+  assert.deepEqual(pluginOptions(mergeOptions(revised, saved)).sampling, {
+    qwen: { thinking: { temperature: 0.7, top_k: 20 }, noThinking: { top_p: 0.6 } },
+    other: { thinking: { temperature: 1.1 } },
+  });
+});
+
 test('las opciones declaradas sobrescriben los valores por defecto', () => {
   assert.deepEqual(pluginOptions({ maxOutputTokens: 65536 }), {
     ...defaults,

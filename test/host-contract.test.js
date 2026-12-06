@@ -424,6 +424,7 @@ async function withRouterHost(run, { sse = false } = {}) {
 test('el muestreo se guarda por modo y solo modifica los campos editados de la petición', async () => {
   await withRouterHost(async host => {
     let loaded = true;
+    let temperature = 1;
     host.list = async url => url.pathname === '/props'
       ? { ok: true, json: async () => ({
         chat_template: '{{ enable_thinking }}',
@@ -431,7 +432,11 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
         default_generation_settings: { params: { temperature: 1, top_p: 0.95, min_p: 0 } },
       }) }
       : { ok: true, json: async () => ({ data: [{
-        id: 'a-model', status: { value: loaded ? 'loaded' : 'unloaded', args: ['-c', '4096'] },
+        id: 'a-model', status: {
+          value: loaded ? 'loaded' : 'unloaded',
+          preset: `[a-model]\nmodel = a.gguf\ntemp = ${temperature}\n`,
+          args: ['-c', '4096'],
+        },
       }] }) };
     await host.refresh();
     loaded = false;
@@ -464,6 +469,7 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     assert.deepEqual(await body(), { ...original, temperature: 0 });
     assert.deepEqual(await body('high'), { ...original, temperature: 0 });
     assert.deepEqual(await body('none'), { ...none, top_p: 0.8 });
+    assert.deepEqual(await body('none', { url: 'http://a.invalid/v1/chat/completions?trace=test' }), { ...none, top_p: 0.8 });
     assert.deepEqual(await body(undefined, { providerID: 'other' }), original);
     assert.deepEqual(await body(undefined, { url: 'http://b.invalid/v1/chat/completions' }), original);
     await assert.rejects(save('noThinking', 'top_p', 1.1), /no válido/);
@@ -481,6 +487,12 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     assert.deepEqual(await body('none'), none);
     await host.rpc.applyOptions({ operation: 'reset' });
     assert.deepEqual(await body(), original);
+
+    temperature = 0.2;
+    await host.refresh();
+    assert.deepEqual((await host.rpc.getOptions()).samplingModels[0], {
+      id: 'a-model', name: 'a-model', hasNone: true, defaults: {},
+    });
   });
 });
 

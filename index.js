@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
 import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
-import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache } from './lib/reasoning.js';
+import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache, samplingFingerprint } from './lib/reasoning.js';
 import { parseProgressEvent } from './lib/progress.js';
 import { readSSE } from './lib/sse.js';
 import {
@@ -58,6 +58,7 @@ async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
       if (fresh.caps) {
         const key = cacheKey(baseURL, raw.id);
         const fingerprint = presetFingerprint(raw);
+        const samplingIdentity = fresh.sampling ? samplingFingerprint(raw) : undefined;
         const previous = entries[key];
         const unchanged = previous
           && previous.fingerprint === fingerprint
@@ -65,12 +66,13 @@ async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
           && previous.thinking === fresh.caps.thinking
           && previous.tools === fresh.caps.tools
           && previous.build === fresh.caps.build
+          && previous.samplingFingerprint === samplingIdentity
           && JSON.stringify(previous.sampling) === JSON.stringify(fresh.sampling)
           && JSON.stringify(previous.levels) === JSON.stringify(fresh.caps.levels)
           && JSON.stringify(previous.rejected) === JSON.stringify(fresh.caps.rejected);
         entries[key] = {
           ...fresh.caps,
-          ...(fresh.sampling ? { sampling: fresh.sampling } : {}),
+          ...(fresh.sampling ? { sampling: fresh.sampling, samplingFingerprint: samplingIdentity } : {}),
           fingerprint,
           capturedAt: unchanged ? previous.capturedAt : Date.now(),
         };
@@ -213,8 +215,9 @@ export default Plugin.define({
       const profile = sampling[id][variant === 'none' ? 'noThinking' : 'thinking'];
       const snapshot = state.snapshot;
       if (!profile || !snapshot || event.request.method !== 'POST'
-        || event.request.url !== `${snapshot.baseURL}/chat/completions`
         || !snapshot.catalog.some(model => model.id === id)) return;
+      const target = new URL(event.request.url);
+      if (target.origin + target.pathname !== `${snapshot.baseURL}/chat/completions`) return;
 
       const body = await event.request.clone().json().catch(() => null);
       if (!body || typeof body !== 'object' || Array.isArray(body) || body.model !== id) return;
