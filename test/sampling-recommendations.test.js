@@ -63,6 +63,20 @@ Use the following standardized sampling configuration across all use cases:
   assert.deepEqual(parseCard(instruct).profiles, { noThinking: { temperature: 0.7, top_p: 0.8 } });
 });
 
+test('lee listas con el nombre del campo entre comillas invertidas', () => {
+  const card = `
+### Recommended Sampling Parameters
+For the best quality, we recommend:
+- \`temperature\`: 1.0
+- \`top_p\`: 0.95
+- \`top_k\`: 20
+`;
+  assert.deepEqual(parseCard(card).profiles, {
+    thinking: { temperature: 1, top_p: 0.95, top_k: 20 },
+    noThinking: { temperature: 1, top_p: 0.95, top_k: 20 },
+  });
+});
+
 test('no confunde los parámetros de audio o vídeo con el muestreo de texto', () => {
   const line = 'Recommended sampling: greedy decoding (temperature 0) for text output. For speech output, audio temperature 0.4 and audio repetition penalty 1.2.';
   assert.deepEqual(parseCard(line).profiles, {
@@ -185,8 +199,29 @@ test('resuelve cadenas de base_model hasta el modelo fundacional', async () => {
     }),
   });
   assert.deepEqual(result.sources, ['https://huggingface.co/acme/Base']);
-  assert.deepEqual(readmes, ['/acme/Base/raw/main/README.md']);
+  assert.deepEqual(readmes, ['/acme/FineTune/raw/main/README.md', '/acme/Base/raw/main/README.md']);
   assert.equal(result.profiles.thinking.temperature, 1);
+});
+
+test('usa el nombre del archivo local como alias de b?squeda', async () => {
+  const seen = [];
+  const result = await fetchSamplingRecommendations({
+    model: 'tiel-coder-1.5-35b-a3b-mtp',
+    aliases: ['Tiel-Coder-35B-A3B-MTP'],
+    request: fakeHub(url => {
+      if (url.pathname === '/api/models') {
+        const query = url.searchParams.get('search');
+        seen.push(query);
+        if (query !== 'tiel-coder-35b-a3b-mtp') return [];
+        return [{ id: 'acme/Tiel-GGUF', tags: ['base_model:acme/Tiel'] }];
+      }
+      if (url.pathname === '/acme/Tiel/raw/main/README.md') return official;
+      return undefined;
+    }),
+  });
+  assert.ok(seen.includes('tiel-coder-35b-a3b-mtp'));
+  assert.equal(result.profiles.thinking.temperature, 1);
+  assert.deepEqual(result.sources, ['https://huggingface.co/acme/Tiel']);
 });
 
 test('no mezcla repositorios comunitarios si la ficha principal no ofrece valores', async () => {

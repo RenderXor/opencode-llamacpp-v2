@@ -67,6 +67,7 @@ const OPTIONS_SNAPSHOT = {
           name: { type: 'string' },
           hasNone: { type: 'boolean' },
           resident: { type: 'boolean' },
+          searchName: { type: 'string' },
           defaults: SAMPLING_VALUES,
         },
         required: ['id', 'name', 'hasNone', 'resident', 'defaults'],

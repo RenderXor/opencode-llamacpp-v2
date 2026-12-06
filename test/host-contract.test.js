@@ -451,7 +451,7 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     await host.refresh();
     const snapshot = await host.rpc.getOptions();
     assert.deepEqual(snapshot.samplingModels, [{
-      id: 'a-model', name: 'a-model', hasNone: true, resident: false,
+      id: 'a-model', name: 'a-model', hasNone: true, resident: false, searchName: 'a',
       defaults: { temperature: 1, top_p: 0.95, min_p: 0 },
     }]);
 
@@ -506,7 +506,7 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     temperature = 0.2;
     await host.refresh();
     assert.deepEqual((await host.rpc.getOptions()).samplingModels[0], {
-      id: 'a-model', name: 'a-model', hasNone: true, resident: false, defaults: {},
+      id: 'a-model', name: 'a-model', hasNone: true, resident: false, searchName: 'a', defaults: {},
     });
   });
 });

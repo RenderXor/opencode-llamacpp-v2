@@ -248,6 +248,12 @@ test('publica variantes de razonamiento desde los caps descubiertos', () => {
   ]);
 });
 
+test('conserva el nombre del archivo local para buscar su ficha', () => {
+  const model = fixture('cyber', 131072);
+  model.status.args = ['llama-server', '--model', '/models/Cyber-Tiel-Coder-35B-A3B-MTP.gguf'];
+  assert.equal(mapModel(model).searchName, 'Cyber-Tiel-Coder-35B-A3B-MTP');
+});
+
 test('sin caps ni configuración no publica variantes', () => {
   assert.deepEqual(mapModel(fixture('plain',131072)).variants,[]);
 });

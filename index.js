@@ -235,7 +235,7 @@ export default Plugin.define({
         defaults: editableOptions(pluginOptions(undefined)),
         samplingModels: (state.snapshot?.catalog ?? []).map(model => ({
           id: model.id, name: model.name, hasNone: model.variants.some(variant => variant.id === 'none'),
-          resident: model.resident === true, defaults: model.samplingDefaults ?? {},
+          resident: model.resident === true, searchName: model.searchName, defaults: model.samplingDefaults ?? {},
         })),
       };
     }
@@ -367,9 +367,12 @@ export default Plugin.define({
 
     const rpc = await ctx.rpc.register(LlamacppRouter, {
       getOptions: async () => optionsSnapshot(),
-      getSamplingRecommendations: async ({ model, source }) => fetchSamplingRecommendations({
-        model, source, request: fetch, signal: lifecycle.signal, assistant: await samplingAssistant(model),
-      }),
+      getSamplingRecommendations: async ({ model, source }) => {
+        const aliases = state.snapshot?.catalog.filter(item => item.id === model && item.searchName).map(item => item.searchName);
+        return fetchSamplingRecommendations({
+          model, source, aliases, request: fetch, signal: lifecycle.signal, assistant: await samplingAssistant(model),
+        });
+      },
       updateOptions: async input => {
         const next = input?.options;
         if (!next || typeof next !== 'object') return optionsSnapshot();
