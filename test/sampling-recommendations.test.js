@@ -1,37 +1,169 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchSamplingRecommendations } from '../lib/sampling-recommendations.js';
+import {
+  assistantPrompt, fetchSamplingRecommendations, modelQueries, parseCard,
+  parseAssistantJson, verifiedProfiles,
+} from '../lib/sampling-recommendations.js';
 
-test('importa solo los perfiles explícitos y traduce la penalización de repetición', async () => {
-  const markdown = `
-> - **Thinking Mode:** \`temperature=1.0\`, \`top_p=0.95\`, \`repetition_penalty=1.0\`
-> - **Non-thinking Mode:** \`temperature=0.7\`, \`top_p=0.80\`, \`presence_penalty=1.5\`, \`min_p=0.0\`
-\`\`\`text
-Thinking Mode: temperature=0.2
-\`\`\`
+const official = `
+> We recommend using the following sets of sampling parameters for generation:
+> - Thinking Mode: \`temperature=1.0\`, \`top_p=0.95\`, \`top_k=20\`, \`repetition_penalty=1.0\`
+> - Non-thinking Mode: \`temperature=0.7\`, \`top_p=0.80\`, \`presence_penalty=1.5\`
 Otros ejemplos: temperature=0.5
 `;
-  const result = await fetchSamplingRecommendations('https://huggingface.co/Qwen/Qwen4-35B-A3B#api-usage', async (url, options) => {
-    assert.equal(url, 'https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/main/README.md');
-    assert.equal(options.redirect, 'error');
-    return new Response(markdown);
+
+const prose = `
+card's settings (thinking off: temperature 0.7, top-p 0.8, top-k 20, presence penalty 1.5;
+thinking on: temperature 1.0, top-p 0.95, top-k 20, up to 8,192 tokens). Answers are graded.
+`;
+
+function fakeHub(routes) {
+  return async (input, options = {}) => {
+    const url = new URL(input, 'https://huggingface.co');
+    const body = routes(url);
+    if (body === undefined) return new Response('', { status: 404 });
+    if (typeof body !== 'string') return new Response(JSON.stringify(body));
+    return new Response(body);
+  };
+}
+
+test('modelQueries prueba el identificador completo y variantes sin sufijos de despliegue', () => {
+  const queries = modelQueries('qwen4uncensored-35b-a3b-mtp');
+  assert.equal(queries[0], 'qwen4uncensored-35b-a3b-mtp');
+  assert.ok(queries.includes('qwen4uncensored-35b-a3b'));
+  assert.ok(queries.includes('qwen4-35b-a3b'));
+  assert.ok(queries.length <= 4);
+  assert.deepEqual(modelQueries('gemma4-12b'), ['gemma4-12b']);
+});
+
+test('parseCard entiende líneas por modo y prosa «thinking on/off»', () => {
+  assert.deepEqual(parseCard(official).profiles, {
+    thinking: { temperature: 1, top_p: 0.95, top_k: 20, repeat_penalty: 1 },
+    noThinking: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5 },
   });
-  assert.deepEqual(result, {
-    source: 'https://huggingface.co/Qwen/Qwen4-35B-A3B',
-    profiles: {
-      thinking: { temperature: 1, top_p: 0.95, repeat_penalty: 1 },
-      noThinking: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5, min_p: 0 },
-    },
+  assert.deepEqual(parseCard(prose).profiles, {
+    thinking: { temperature: 1, top_p: 0.95, top_k: 20 },
+    noThinking: { temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5 },
   });
 });
 
-test('omite valores ambiguos, no inventa el otro perfil y no consulta URLs ajenas', async () => {
-  const result = await fetchSamplingRecommendations('Qwen/Qwen4-35B-A3B', async () =>
-    new Response('Thinking Mode: temperature=1, top_k=20\nThinking Mode: temperature=0.8, top_p=2'));
-  assert.deepEqual(result.profiles, { thinking: { top_k: 20 } });
-  for (const source of ['http://huggingface.co/Qwen/Qwen4', 'https://huggingface.co.ejemplo.com/Qwen/Qwen4', 'https://huggingface.co/Qwen/../README.md']) {
-    await assert.rejects(fetchSamplingRecommendations(source, async () => {
-      assert.fail('No debe consultar una URL no válida');
-    }), /repositorio/);
-  }
+test('una única configuración recomendada se aplica a ambos modos y entiende «Instruct (or non-thinking)»', () => {
+  const shared = `
+### 1. Sampling Parameters
+Use the following standardized sampling configuration across all use cases:
+* \`temperature=1.0\`
+* \`top_p=0.95\`
+* \`top_k=64\`
+`;
+  assert.deepEqual(parseCard(shared).profiles, {
+    thinking: { temperature: 1, top_p: 0.95, top_k: 64 },
+    noThinking: { temperature: 1, top_p: 0.95, top_k: 64 },
+  });
+  const instruct = '> - Instruct (or non-thinking) mode: `temperature=0.7`, `top_p=0.80`';
+  assert.deepEqual(parseCard(instruct).profiles, { noThinking: { temperature: 0.7, top_p: 0.8 } });
+});
+
+test('verifiedProfiles descarta valores sin respaldo en la evidencia de cada modo', () => {
+  const evidence = parseCard(official).evidence;
+  const profiles = verifiedProfiles({
+    thinking: { temperature: 1, top_p: 0.5, min_p: 0 },
+    noThinking: { temperature: 0.7, top_p: 0.8, presence_penalty: 2 },
+  }, evidence);
+  assert.deepEqual(profiles, {
+    thinking: { temperature: 1 },
+    noThinking: { temperature: 0.7, top_p: 0.8 },
+  });
+});
+
+test('busca fichas por nombre, lee el modelo base y usa el asistente solo si falta un modo', async () => {
+  const prompts = [];
+  const result = await fetchSamplingRecommendations({
+    model: 'acme-turbo-7b-mtp',
+    request: fakeHub(url => {
+      if (url.pathname === '/api/models') {
+        if (url.searchParams.get('search') !== 'acme-turbo-7b-mtp') return undefined;
+        return [{ id: 'acme/Acme-Turbo-7B-GGUF', tags: ['base_model:acme/Acme-Turbo-7B'] }];
+      }
+      if (url.pathname === '/acme/Acme-Turbo-7B/raw/main/README.md') return official;
+      return undefined;
+    }),
+    assistant: {
+      model: 'qwen4uncensored-35b-a3b-mtp',
+      ask: async prompt => {
+        prompts.push(prompt);
+        return '{"thinking":{"temperature":1},"noThinking":{"temperature":0.7}}';
+      },
+    },
+  });
+  assert.deepEqual(result.profiles, {
+    thinking: { temperature: 1, top_p: 0.95, top_k: 20, repeat_penalty: 1 },
+    noThinking: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5 },
+  });
+  assert.equal(result.method, 'card');
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(result.sources, ['https://huggingface.co/acme/Acme-Turbo-7B']);
+});
+
+test('si la ficha no declara modos, el asistente extrae solo números presentes y se marca su intervención', async () => {
+  const prompts = [];
+  const result = await fetchSamplingRecommendations({
+    model: 'qwen4uncensored-35b-a3b-mtp',
+    request: fakeHub(url => {
+      if (url.pathname === '/api/models') {
+        return [{ id: 'acme/Uncensored-GGUF', tags: ['base_model:acme/Uncensored'] }];
+      }
+      if (url.pathname === '/acme/Uncensored/raw/main/README.md') {
+        return 'Use temperature 0.8 and top_p 0.9 for quick replies.';
+      }
+      return undefined;
+    }),
+    assistant: {
+      model: 'gemma4-12b',
+      ask: async prompt => {
+        prompts.push(prompt);
+        return '```json\n{"thinking":{"temperature":0.8,"top_p":0.5},"noThinking":{"temperature":0.8,"top_p":0.9}}\n```';
+      },
+    },
+  });
+  assert.deepEqual(result.profiles, {
+    thinking: { temperature: 0.8 },
+    noThinking: { temperature: 0.8, top_p: 0.9 },
+  });
+  assert.equal(result.method, 'assistant');
+  assert.equal(result.assistant, 'gemma4-12b');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /temperature 0\.8/);
+  assert.match(prompts[0], /non-thinking/i);
+});
+
+test('una URL directa evita la búsqueda y una búsqueda sin resultados no inventa perfiles', async () => {
+  const direct = await fetchSamplingRecommendations({
+    model: 'x',
+    source: 'https://huggingface.co/acme/Foo',
+    request: fakeHub(url => url.pathname === '/acme/Foo/raw/main/README.md' ? official : undefined),
+  });
+  assert.equal(direct.candidates[0].repo, 'acme/Foo');
+  assert.ok(Object.keys(direct.profiles).length === 2);
+
+  const empty = await fetchSamplingRecommendations({
+    model: 'desconocido',
+    request: fakeHub(url => url.pathname === '/api/models' ? [] : undefined),
+  });
+  assert.deepEqual(empty.profiles, {});
+  assert.deepEqual(empty.sources, []);
+
+  await assert.rejects(fetchSamplingRecommendations({
+    model: 'x', source: 'http://huggingface.co/acme/Foo', request: fakeHub(() => ''),
+  }), /Hugging Face/);
+});
+
+test('el prompt del asistente ordena los modos y exige JSON sin conjeturas', () => {
+  const prompt = assistantPrompt('acme/model', parseCard(prose).evidence);
+  assert.match(prompt, /acme\/model/);
+  assert.match(prompt, /Thinking/);
+  assert.match(prompt, /Non-thinking/);
+  assert.match(prompt, /JSON/i);
+  assert.match(prompt, /do not invent/i);
+  assert.deepEqual(parseAssistantJson('{"thinking":{"temperature":1}}'), { thinking: { temperature: 1 } });
+  assert.deepEqual(parseAssistantJson('texto sin json'), {});
 });

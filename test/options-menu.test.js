@@ -110,25 +110,50 @@ test('Esc retrocede un nivel cada vez en el muestreo sin guardar cambios', async
   assert.deepEqual(h.updates, []);
 });
 
-test('Autocompletar muestra la fuente y guarda los dos perfiles solo tras confirmar', async () => {
+test('Autocompletar busca por el nombre del modelo y guarda los dos perfiles solo tras confirmar', async () => {
   const snapshot = baseSnapshot();
   snapshot.effective.sampling = { 'qwen4-35b-a3b-mtp': { thinking: { temperature: 0.93 } } };
   snapshot.samplingModels = [{ id: 'qwen4-35b-a3b-mtp', name: 'Qwen4', hasNone: true, defaults: {} }];
-  const h = harness(['sampling', 'qwen4-35b-a3b-mtp', 'autocomplete', 'Qwen/Qwen4-35B-A3B', 'apply'], { snapshot });
-  h.rpc.getSamplingRecommendations = async ({ source }) => {
-    assert.equal(source, 'Qwen/Qwen4-35B-A3B');
+  const h = harness(['sampling', 'qwen4-35b-a3b-mtp', 'autocomplete', 'apply'], { snapshot });
+  h.rpc.getSamplingRecommendations = async input => {
+    assert.deepEqual(input, { model: 'qwen4-35b-a3b-mtp' });
     assert.deepEqual(h.updates, []);
     return {
-      source: 'https://huggingface.co/Qwen/Qwen4-35B-A3B',
+      candidates: [{ repo: 'Qwen/Qwen4-35B-A3B', url: 'https://huggingface.co/Qwen/Qwen4-35B-A3B' }],
+      sources: ['https://huggingface.co/Qwen/Qwen4-35B-A3B'],
+      method: 'card',
       profiles: { thinking: { temperature: 1, top_p: 0.95 }, noThinking: { temperature: 0.7 } },
     };
   };
   await menu(h);
-  assert.equal(h.dialog.calls[3].options.value, 'https://huggingface.co/Qwen/Qwen4-35B-A3B');
-  assert.match(h.dialog.calls[4].options.title, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/i);
+  assert.match(h.dialog.calls[3].options.title, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/i);
   assert.deepEqual(h.updates, [{
     operation: 'patch', path: 'sampling.import', key: 'qwen4-35b-a3b-mtp',
     value: { thinking: { top_p: 0.95 }, noThinking: { temperature: 0.7 } },
+  }]);
+});
+
+test('Autocompletar pide un repositorio solo si la búsqueda no aporta valores', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.samplingModels = [{ id: 'm1', name: 'Modelo 1', hasNone: true, defaults: {} }];
+  const h = harness(['sampling', 'm1', 'autocomplete', 'acme/Foo', 'apply'], { snapshot });
+  let attempts = 0;
+  h.rpc.getSamplingRecommendations = async ({ source }) => {
+    attempts++;
+    if (!source) return { candidates: [], sources: [], method: 'card', profiles: {} };
+    assert.equal(source, 'acme/Foo');
+    return {
+      candidates: [{ repo: 'acme/Foo', url: 'https://huggingface.co/acme/Foo' }],
+      sources: ['https://huggingface.co/acme/Foo'],
+      method: 'assistant',
+      profiles: { noThinking: { temperature: 0.6 } },
+    };
+  };
+  await menu(h);
+  assert.equal(attempts, 2);
+  assert.deepEqual(h.updates, [{
+    operation: 'patch', path: 'sampling.import', key: 'm1',
+    value: { noThinking: { temperature: 0.6 } },
   }]);
 });
 

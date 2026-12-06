@@ -235,7 +235,7 @@ export default Plugin.define({
         defaults: editableOptions(pluginOptions(undefined)),
         samplingModels: (state.snapshot?.catalog ?? []).map(model => ({
           id: model.id, name: model.name, hasNone: model.variants.some(variant => variant.id === 'none'),
-          defaults: model.samplingDefaults ?? {},
+          resident: model.resident === true, defaults: model.samplingDefaults ?? {},
         })),
       };
     }
@@ -289,9 +289,42 @@ export default Plugin.define({
       return refreshWithOptions();
     }
 
+    async function samplingAssistant(exclude) {
+      const snapshot = state.snapshot;
+      const resident = (snapshot?.catalog ?? []).filter(model => model.resident && model.id !== exclude);
+      const model = resident.find(model => model.variants.some(variant => variant.id === 'none')) ?? resident[0];
+      if (!snapshot || !model) return undefined;
+      return {
+        model: model.id,
+        ask: async prompt => {
+          const caps = state.cache.entries[cacheKey(snapshot.baseURL, model.id)];
+          const response = await fetch(`${snapshot.baseURL}/chat/completions?autoload=false`, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) },
+            body: JSON.stringify({
+              model: model.id,
+              messages: [{ role: 'user', content: prompt }],
+              temperature: 0,
+              max_tokens: 400,
+              stream: false,
+              response_format: { type: 'json_object' },
+              ...(caps?.thinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+            }),
+            signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(60000)]),
+          });
+          if (!response.ok) throw new Error(`El modelo cargado respondi? HTTP ${response.status}`);
+          const payload = await response.json();
+          return payload?.choices?.[0]?.message?.content ?? '';
+        },
+      };
+    }
+
     const rpc = await ctx.rpc.register(LlamacppRouter, {
       getOptions: async () => optionsSnapshot(),
-      getSamplingRecommendations: ({ source }) => fetchSamplingRecommendations(source, fetch, lifecycle.signal),
+      getSamplingRecommendations: async ({ model, source }) => fetchSamplingRecommendations({
+        model, source, request: fetch, signal: lifecycle.signal, assistant: await samplingAssistant(model),
+      }),
       updateOptions: async input => {
         const next = input?.options;
         if (!next || typeof next !== 'object') return optionsSnapshot();

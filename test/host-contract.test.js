@@ -443,7 +443,8 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     await host.refresh();
     const snapshot = await host.rpc.getOptions();
     assert.deepEqual(snapshot.samplingModels, [{
-      id: 'a-model', name: 'a-model', hasNone: true, defaults: { temperature: 1, top_p: 0.95, min_p: 0 },
+      id: 'a-model', name: 'a-model', hasNone: true, resident: false,
+      defaults: { temperature: 1, top_p: 0.95, min_p: 0 },
     }]);
 
     const original = { model: 'a-model', top_k: 20 };
@@ -497,8 +498,55 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     temperature = 0.2;
     await host.refresh();
     assert.deepEqual((await host.rpc.getOptions()).samplingModels[0], {
-      id: 'a-model', name: 'a-model', hasNone: true, defaults: {},
+      id: 'a-model', name: 'a-model', hasNone: true, resident: false, defaults: {},
     });
+  });
+});
+
+test('una ficha incompleta se completa con un modelo ya cargado y sin razonamiento', async () => {
+  await withRouterHost(async host => {
+    let assistantBody;
+    host.list = async (url, request) => {
+      if (url.hostname === 'huggingface.co') {
+        if (url.pathname === '/api/models') {
+          return new Response(JSON.stringify([{ id: 'acme/Target-GGUF', tags: ['base_model:acme/Target'] }]));
+        }
+        if (url.pathname === '/acme/Target/raw/main/README.md') {
+          return new Response('Thinking Mode: temperature=0.9\nUse temperature 0.7 for quick replies.');
+        }
+        return new Response('', { status: 404 });
+      }
+      if (url.pathname === '/props' && url.searchParams.has('model')) {
+        return { ok: true, json: async () => ({
+          chat_template: '{{ enable_thinking }}',
+          chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: ['high'] },
+          default_generation_settings: { params: { temperature: 1 } },
+        }) };
+      }
+      if (url.pathname === '/models') {
+        return { ok: true, json: async () => ({ data: [
+          { id: 'target-model', status: { value: 'loaded', args: ['-c', '4096'] } },
+          { id: 'assistant-model', status: { value: 'loaded', args: ['-c', '4096', '--jinja'] } },
+        ] }) };
+      }
+      if (url.pathname === '/v1/chat/completions') {
+        assistantBody = JSON.parse(request.body);
+        assert.equal(url.searchParams.get('autoload'), 'false');
+        return { ok: true, json: async () => ({ choices: [{ message: {
+          content: '{"thinking":{"temperature":0.9},"noThinking":{"temperature":0.7,"top_p":0.4}}',
+        } }] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    await host.refresh();
+    const result = await host.rpc.getSamplingRecommendations({ model: 'target-model' });
+    assert.deepEqual(result.profiles, { thinking: { temperature: 0.9 }, noThinking: { temperature: 0.7 } });
+    assert.equal(result.method, 'mixed');
+    assert.equal(result.assistant, 'assistant-model');
+    assert.equal(assistantBody.model, 'assistant-model');
+    assert.equal(assistantBody.temperature, 0);
+    assert.deepEqual(assistantBody.chat_template_kwargs, { enable_thinking: false });
+    assert.deepEqual(assistantBody.response_format, { type: 'json_object' });
   });
 });
 
