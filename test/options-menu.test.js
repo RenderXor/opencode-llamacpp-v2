@@ -98,6 +98,36 @@ test('el muestreo permite confirmar sin cambios un valor precargado en notación
   assert.deepEqual(h.updates, []);
 });
 
+test('Esc retrocede un nivel cada vez en el muestreo sin guardar cambios', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.samplingModels = [{ id: 'm1', name: 'Modelo 1', hasNone: true, defaults: { temperature: 1 } }];
+  const h = harness(['sampling', 'm1', 'noThinking', 'temperature'], { snapshot });
+  await menu(h);
+  assert.deepEqual(h.dialog.calls.map(call => call.options.title), [
+    'Opciones de llama.cpp', 'Muestreo por modelo', 'Modelo 1', 'Modelo 1 · Sin razonamiento',
+    'Temperatura', 'Modelo 1 · Sin razonamiento', 'Modelo 1', 'Muestreo por modelo', 'Opciones de llama.cpp',
+  ]);
+  assert.deepEqual(h.updates, []);
+});
+
+test('Esc vuelve a la lista en los submenús de niveles por modelo y presupuestos', async () => {
+  const levels = harness(['reasoning.models', 'm1']);
+  await menu(levels);
+  assert.deepEqual(levels.dialog.calls.map(call => call.options.title), [
+    'Opciones de llama.cpp', 'Niveles por modelo', 'Niveles de Modelo 1', 'Niveles por modelo', 'Opciones de llama.cpp',
+  ]);
+  assert.deepEqual(levels.updates, []);
+
+  const snapshot = baseSnapshot();
+  snapshot.effective.reasoning.levels = ['high'];
+  const budgets = harness(['reasoning.budgets', 'high'], { snapshot });
+  await menu(budgets);
+  assert.deepEqual(budgets.dialog.calls.map(call => call.options.title), [
+    'Opciones de llama.cpp', 'Presupuestos por nivel', 'Tokens para high', 'Presupuestos por nivel', 'Opciones de llama.cpp',
+  ]);
+  assert.deepEqual(budgets.updates, []);
+});
+
 test('toggleLevel añade y quita sin duplicar', () => {
   assert.deepEqual(toggleLevel(['low'], 'high'), ['low', 'high']);
   assert.deepEqual(toggleLevel(['low', 'high'], 'low'), ['high']);
