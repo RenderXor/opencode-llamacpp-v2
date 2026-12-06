@@ -10,13 +10,14 @@ const samplingValuesSchema = value => ({
   properties: Object.fromEntries(Object.keys(SAMPLING_FIELDS).map(field => [field, value])),
   additionalProperties: false,
 });
+const samplingModelSchema = values => ({
+  type: 'object',
+  properties: Object.fromEntries(Object.keys(SAMPLING_MODES).map(mode => [mode, values])),
+  additionalProperties: false,
+});
 const samplingSchema = values => ({
   type: 'object',
-  additionalProperties: {
-    type: 'object',
-    properties: Object.fromEntries(Object.keys(SAMPLING_MODES).map(mode => [mode, values])),
-    additionalProperties: false,
-  },
+  additionalProperties: samplingModelSchema(values),
 });
 const SAMPLING_VALUES = samplingValuesSchema({ type: 'number' });
 const SAMPLING = samplingSchema(SAMPLING_VALUES);
@@ -101,6 +102,20 @@ export const LlamacppRouter = Rpc.define({
   id: 'opencode-llamacpp-v2',
   methods: {
     getOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
+    getSamplingRecommendations: {
+      input: {
+        type: 'object',
+        properties: { source: { type: 'string' } },
+        required: ['source'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { source: { type: 'string' }, profiles: samplingModelSchema(SAMPLING_VALUES) },
+        required: ['source', 'profiles'],
+        additionalProperties: false,
+      },
+    },
     updateOptions: {
       input: {
         type: 'object',

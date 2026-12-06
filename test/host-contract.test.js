@@ -237,7 +237,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(toastEvents()[1].data.variant,'success');
 
     // Options over RPC: read, update, reset and last-write-wins.
-    assert.deepEqual(Object.keys(handlers).sort(),['applyOptions','getOptions','resetOptions','updateOptions']);
+    assert.deepEqual(Object.keys(handlers).sort(),['applyOptions','getOptions','getSamplingRecommendations','resetOptions','updateOptions']);
     const key=optionsKey(undefined);
     const initial=await handlers.getOptions({});
     assert.equal(initial.effective.maxOutputTokens,65536);
@@ -485,6 +485,12 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     assert.deepEqual((await host.rpc.getOptions()).effective.sampling, sampling);
     await save('noThinking', 'top_p', null);
     assert.deepEqual(await body('none'), none);
+    await host.rpc.applyOptions({
+      operation: 'patch', path: 'sampling.import', key: 'a-model',
+      value: { thinking: { temperature: 1, top_p: 0.9 }, noThinking: { top_p: 0.8 } },
+    });
+    assert.deepEqual(await body('high'), { ...original, temperature: 0, top_p: 0.9 });
+    assert.deepEqual(await body('none'), { ...none, top_p: 0.8 });
     await host.rpc.applyOptions({ operation: 'reset' });
     assert.deepEqual(await body(), original);
 

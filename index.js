@@ -9,6 +9,7 @@ import {
   encodeOverrides, decodeOverrides, locationKey, sanitizeEditable, patchEditable,
 } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
+import { fetchSamplingRecommendations } from './lib/sampling-recommendations.js';
 
 const PROVIDER_ID = 'llama.cpp';
 
@@ -290,6 +291,7 @@ export default Plugin.define({
 
     const rpc = await ctx.rpc.register(LlamacppRouter, {
       getOptions: async () => optionsSnapshot(),
+      getSamplingRecommendations: ({ source }) => fetchSamplingRecommendations(source, fetch, lifecycle.signal),
       updateOptions: async input => {
         const next = input?.options;
         if (!next || typeof next !== 'object') return optionsSnapshot();
@@ -301,7 +303,13 @@ export default Plugin.define({
           return queueOptions(clearOptions);
         }
         if (input?.operation !== 'patch') throw new Error('Operación de opciones no válida');
-        return queueOptions(() => saveOptions(patchEditable(editableOptions(state.options), configEditable, input)));
+        return queueOptions(() => {
+          if (input.path === 'sampling.import' && !state.snapshot?.catalog.some(model =>
+            model.id === input.key && model.variants.some(variant => variant.id === 'none'))) {
+            throw new Error('El modelo ya no ofrece un perfil sin razonamiento.');
+          }
+          return saveOptions(patchEditable(editableOptions(state.options), configEditable, input, state.overrides));
+        });
       },
     });
 

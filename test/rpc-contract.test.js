@@ -17,7 +17,7 @@ test('RPC de opciones con esquemas estrictos', async () => {
     const mod=await import(pathToFileURL(tmp).href);
     const router=mod.LlamacppRouter;
     assert.equal(router.id,'opencode-llamacpp-v2');
-    assert.deepEqual(Object.keys(router.methods).sort(),['applyOptions','getOptions','resetOptions','updateOptions']);
+    assert.deepEqual(Object.keys(router.methods).sort(),['applyOptions','getOptions','getSamplingRecommendations','resetOptions','updateOptions']);
 
     assert.equal(router.methods.getOptions.input.additionalProperties,false);
     assert.deepEqual(router.methods.getOptions.output.required,['config','overrides','effective','defaults']);

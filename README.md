@@ -379,6 +379,8 @@ Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si falla
 
 En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_p` y las penalizaciones. El perfil **Con razonamiento** se usa con los niveles de esfuerzo y con la selección predeterminada. **Sin razonamiento**, disponible si el modelo ofrece `none`, solo se aplica al seleccionar esa variante. Ambos muestran los mismos valores de llama.cpp cuando están disponibles. Solo se guardan y envían los campos que cambies en cada perfil; para volver al valor del servidor, deja el campo vacío.
 
+**Autocompletar desde Hugging Face** lee la ficha pública del repositorio que indiques. Si la ficha enumera los parámetros en líneas «Thinking Mode» o «Non-thinking Mode», como la de Qwen4, el menú muestra la fuente y los cambios antes de aplicarlos. Solo se rellenan los campos que todavía no has configurado.
+
 `reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
 `fallbackContext` solo se usa cuando el servidor no declara `context_length`. Si algún modelo aún tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
@@ -988,6 +990,8 @@ While a change is applied, the TUI shows a notice. If saving fails, it reports a
 “Opciones aplicadas” confirms that the catalog has been updated. An open session may need to reselect the model or variant after disabling reasoning levels.
 
 Use **Muestreo por modelo** (per-model sampling) to edit temperature, `top_p`, `top_k`, `min_p`, and penalties. **Con razonamiento** applies to effort variants and the default selection. **Sin razonamiento** is available for models with a `none` variant and only applies when that variant is selected. Both profiles show the same llama.cpp defaults when available. Only the fields you change in each profile are saved and sent; clear a field to inherit the server value again.
+
+**Autocompletar desde Hugging Face** reads the public model card you specify. When the card lists parameters on lines labelled “Thinking Mode” or “Non-thinking Mode”, as Qwen4 does, the menu previews the source and changes before applying them. Only fields you have not configured are filled.
 
 `reasoning: false` is equivalent to `reasoning.enabled: false`: it disables variant publishing, but the plugin still reads `/props` for tools and context.
 

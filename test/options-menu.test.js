@@ -110,6 +110,28 @@ test('Esc retrocede un nivel cada vez en el muestreo sin guardar cambios', async
   assert.deepEqual(h.updates, []);
 });
 
+test('Autocompletar muestra la fuente y guarda los dos perfiles solo tras confirmar', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.sampling = { 'qwen4-35b-a3b-mtp': { thinking: { temperature: 0.93 } } };
+  snapshot.samplingModels = [{ id: 'qwen4-35b-a3b-mtp', name: 'Qwen4', hasNone: true, defaults: {} }];
+  const h = harness(['sampling', 'qwen4-35b-a3b-mtp', 'autocomplete', 'Qwen/Qwen4-35B-A3B', 'apply'], { snapshot });
+  h.rpc.getSamplingRecommendations = async ({ source }) => {
+    assert.equal(source, 'Qwen/Qwen4-35B-A3B');
+    assert.deepEqual(h.updates, []);
+    return {
+      source: 'https://huggingface.co/Qwen/Qwen4-35B-A3B',
+      profiles: { thinking: { temperature: 1, top_p: 0.95 }, noThinking: { temperature: 0.7 } },
+    };
+  };
+  await menu(h);
+  assert.equal(h.dialog.calls[3].options.value, 'https://huggingface.co/Qwen/Qwen4-35B-A3B');
+  assert.match(h.dialog.calls[4].options.title, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/i);
+  assert.deepEqual(h.updates, [{
+    operation: 'patch', path: 'sampling.import', key: 'qwen4-35b-a3b-mtp',
+    value: { thinking: { top_p: 0.95 }, noThinking: { temperature: 0.7 } },
+  }]);
+});
+
 test('Esc vuelve a la lista en los submenús de niveles por modelo y presupuestos', async () => {
   const levels = harness(['reasoning.models', 'm1']);
   await menu(levels);
