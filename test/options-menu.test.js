@@ -126,10 +126,39 @@ test('Autocompletar busca por el nombre del modelo y guarda los dos perfiles sol
     };
   };
   await menu(h);
-  assert.match(h.dialog.calls[3].options.title, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/i);
+  const summary = h.dialog.calls[3];
+  assert.equal(summary.kind, 'alert');
+  assert.match(summary.options.message, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/);
+  assert.match(summary.options.message, /Con razonamiento: top_p: 0\.95/);
+  assert.match(summary.options.message, /Sin razonamiento: temperature: 0\.7/);
+  assert.match(summary.options.message, /Método: ficha oficial/);
+  assert.equal(h.dialog.calls[4].options.title, 'Aplicar recomendaciones');
+  assert.deepEqual(h.dialog.calls[4].options.options.map(option => option.value), ['apply', 'source', 'cancel']);
   assert.deepEqual(h.updates, [{
     operation: 'patch', path: 'sampling.import', key: 'qwen4-35b-a3b-mtp',
     value: { thinking: { top_p: 0.95 }, noThinking: { temperature: 0.7 } },
+  }]);
+});
+
+test('Autocompletar permite cambiar de ficha antes de aplicar', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.samplingModels = [{ id: 'm1', name: 'Modelo 1', hasNone: true, defaults: {} }];
+  const h = harness(['sampling', 'm1', 'autocomplete', 'source', 'acme/Bar', 'apply'], { snapshot });
+  const calls = [];
+  h.rpc.getSamplingRecommendations = async input => {
+    calls.push(input);
+    return {
+      candidates: [{ repo: input.source ?? 'acme/Foo', url: `https://huggingface.co/${input.source ?? 'acme/Foo'}` }],
+      sources: [`https://huggingface.co/${input.source ?? 'acme/Foo'}`],
+      method: 'card',
+      profiles: { thinking: { temperature: input.source ? 0.9 : 1 } },
+    };
+  };
+  await menu(h);
+  assert.deepEqual(calls, [{ model: 'm1' }, { model: 'm1', source: 'acme/Bar' }]);
+  assert.match(h.dialog.calls.filter(call => call.kind === 'alert').at(-1).options.message, /acme\/Bar/);
+  assert.deepEqual(h.updates, [{
+    operation: 'patch', path: 'sampling.import', key: 'm1', value: { thinking: { temperature: 0.9 } },
   }]);
 });
 
