@@ -63,6 +63,14 @@ Use the following standardized sampling configuration across all use cases:
   assert.deepEqual(parseCard(instruct).profiles, { noThinking: { temperature: 0.7, top_p: 0.8 } });
 });
 
+test('no confunde los parámetros de audio o vídeo con el muestreo de texto', () => {
+  const line = 'Recommended sampling: greedy decoding (temperature 0) for text output. For speech output, audio temperature 0.4 and audio repetition penalty 1.2.';
+  assert.deepEqual(parseCard(line).profiles, {
+    thinking: { temperature: 0 },
+    noThinking: { temperature: 0 },
+  });
+});
+
 test('verifiedProfiles descarta valores sin respaldo en la evidencia de cada modo', () => {
   const evidence = parseCard(official).evidence;
   const profiles = verifiedProfiles({
@@ -155,6 +163,30 @@ test('una URL directa evita la búsqueda y una búsqueda sin resultados no inven
   await assert.rejects(fetchSamplingRecommendations({
     model: 'x', source: 'http://huggingface.co/acme/Foo', request: fakeHub(() => ''),
   }), /Hugging Face/);
+});
+
+test('resuelve cadenas de base_model hasta el modelo fundacional', async () => {
+  const readmes = [];
+  const result = await fetchSamplingRecommendations({
+    model: 'quant',
+    request: fakeHub(url => {
+      if (url.pathname === '/api/models') {
+        return [{ id: 'acme/Quant-GGUF', tags: ['base_model:acme/FineTune', 'base_model:quantized:acme/FineTune'] }];
+      }
+      if (url.pathname === '/api/models/acme/FineTune') {
+        return { tags: ['base_model:acme/Base', 'base_model:finetune:acme/Base'] };
+      }
+      if (url.pathname === '/api/models/acme/Base') return { tags: [] };
+      if (url.pathname.endsWith('/raw/main/README.md')) {
+        readmes.push(url.pathname);
+        if (url.pathname === '/acme/Base/raw/main/README.md') return official;
+      }
+      return undefined;
+    }),
+  });
+  assert.deepEqual(result.sources, ['https://huggingface.co/acme/Base']);
+  assert.deepEqual(readmes, ['/acme/Base/raw/main/README.md']);
+  assert.equal(result.profiles.thinking.temperature, 1);
 });
 
 test('no mezcla repositorios comunitarios si la ficha principal no ofrece valores', async () => {
