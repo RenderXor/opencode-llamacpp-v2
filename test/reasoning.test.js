@@ -143,12 +143,26 @@ test('variantsFor publica niveles con presupuesto cuando solo hay enable_thinkin
   );
 });
 
-test('variantsFor prioriza los niveles de esfuerzo sobre el toggle', () => {
+test('variantsFor añade none explícito sin sustituir los esfuerzos nativos', () => {
   assert.deepEqual(
-    variantsFor('model', { supports: true, levels: ['low', 'high'], rejected: [], thinking: true }, {}),
+    variantsFor('qwen4', { supports: true, levels: ['low', 'high', 'xhigh'], thinking: true }),
     [
+      { id: 'none', body: { chat_template_kwargs: { enable_thinking: false } } },
       { id: 'low', settings: { reasoningEffort: 'low' } },
       { id: 'high', settings: { reasoningEffort: 'high' } },
+      { id: 'xhigh', settings: { reasoningEffort: 'xhigh' } },
+    ],
+  );
+});
+
+test('variantsFor no duplica none cuando el modelo también lo anuncia como esfuerzo', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: true, levels: ['none', 'high'], thinking: true }, {
+      budgets: { none: 512, high: 4096 },
+    }),
+    [
+      { id: 'none', body: { chat_template_kwargs: { enable_thinking: false } } },
+      { id: 'high', settings: { reasoningEffort: 'high' }, body: { reasoning_budget_tokens: 4096 } },
     ],
   );
 });
