@@ -112,9 +112,15 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.equal(loading.type,'text');
     assert.equal(loading.props.fg,'white');
     assert.match(loading.props.children,/qwen3\.5-4b-mtp/);
+    assert.doesNotMatch(loading.props.children,/text_model/);
     assert.match(loading.props.children,/25%/);
     assert.match(loading.props.children,/█/);
     assert.match(loading.props.children,/░/);
+
+    listeners.get('progress')[0]({data:{
+      model:'qwen3.5-4b-mtp',status:'loading',value:0.75,current:'mmproj_model',
+    }});
+    assert.match(slots[0].render().props.children,/mmproj_model.*75%/);
 
     listeners.get('progress')[0]({data:{model:'qwen3.5-4b-mtp',status:'loaded',value:1}});
     const loaded=slots[0].render();

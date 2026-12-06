@@ -53,7 +53,7 @@ export default Plugin.define({
         draft.model = data.model;
         draft.status = data.status;
         draft.value = value ?? (data.status === 'loaded' ? 1 : null);
-        draft.current = typeof data.current === 'string' ? data.current : '';
+        draft.current = typeof data.current === 'string' && data.current !== 'text_model' ? data.current : '';
         draft.phase = typeof data.phase === 'string' ? data.phase : '';
       });
       if (hideTimer) {
