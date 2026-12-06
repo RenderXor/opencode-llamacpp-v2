@@ -329,8 +329,8 @@ async function withRouterHost(run, { sse = false } = {}) {
   };
   const events = [];
   let wake;
-  host.emit = async type => {
-    events.push({ type, data: { integrationID: 'llama.cpp' } });
+  host.emit = async (type, data) => {
+    events.push({ type, data: data ?? { integrationID: 'llama.cpp' } });
     wake?.();
     await nextTurn();
   };
@@ -378,6 +378,14 @@ async function withRouterHost(run, { sse = false } = {}) {
       callback({ add: command => { host.refresh = command.execute; } });
       return registration;
     } },
+    model: {
+      default: async () => host.defaultModel,
+      list: async () => host.models ?? [],
+    },
+    experimental: { generate: { text: async input => {
+      host.experimental = input;
+      return { text: host.experimentalReply ?? '{}' };
+    } } },
     rpc: { register: async (_, handlers) => {
       host.rpc = handlers;
       return { ...registration, events: { emit: async (name, data) => host.notices.push({ name, data }) } };
@@ -547,6 +555,31 @@ test('una ficha incompleta se completa con un modelo ya cargado y sin razonamien
     assert.equal(assistantBody.temperature, 0);
     assert.deepEqual(assistantBody.chat_template_kwargs, { enable_thinking: false });
     assert.deepEqual(assistantBody.response_format, { type: 'json_object' });
+  });
+});
+
+test('usa el modelo seleccionado de otro proveedor con su variante sin razonamiento', async () => {
+  await withRouterHost(async host => {
+    host.list = async url => {
+      if (url.hostname !== 'huggingface.co') return { ok: false, status: 404, json: async () => ({}) };
+      if (url.pathname === '/api/models') {
+        return new Response(JSON.stringify([{ id: 'acme/Target-GGUF', tags: ['base_model:acme/Target'] }]));
+      }
+      if (url.pathname === '/acme/Target/raw/main/README.md') {
+        return new Response('Thinking Mode: temperature=0.9\nUse temperature 0.7 for quick replies.');
+      }
+      return new Response('', { status: 404 });
+    };
+    host.experimentalReply = '{"thinking":{"temperature":0.9},"noThinking":{"temperature":0.7,"top_p":0.5}}';
+    await host.emit('session.model.selected', {
+      sessionID: 'ses_test', model: { providerID: 'deepseek', id: 'deepseek-chat', variant: 'none' },
+    });
+    const result = await host.rpc.getSamplingRecommendations({ model: 'target-model' });
+    assert.deepEqual(result.profiles, { thinking: { temperature: 0.9 }, noThinking: { temperature: 0.7 } });
+    assert.equal(result.method, 'mixed');
+    assert.equal(result.assistant, 'deepseek-chat');
+    assert.deepEqual(host.experimental.model, { providerID: 'deepseek', id: 'deepseek-chat', variant: 'none' });
+    assert.equal(host.requests.some(url => url.pathname === '/v1/chat/completions'), false);
   });
 });
 

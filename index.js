@@ -289,35 +289,80 @@ export default Plugin.define({
       return refreshWithOptions();
     }
 
+    let lastSelection = null;
+
+    async function askLocal(snapshot, model, prompt) {
+      const caps = state.cache.entries[cacheKey(snapshot.baseURL, model.id)];
+      const response = await fetch(`${snapshot.baseURL}/chat/completions?autoload=false`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) },
+        body: JSON.stringify({
+          model: model.id,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0,
+          max_tokens: 400,
+          stream: false,
+          response_format: { type: 'json_object' },
+          ...(caps?.thinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+        }),
+        signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(60000)]),
+      });
+      if (!response.ok) throw new Error(`El modelo cargado respondi? HTTP ${response.status}`);
+      const payload = await response.json();
+      return payload?.choices?.[0]?.message?.content ?? '';
+    }
+
+    async function askSelected(selection, prompt) {
+      const target = { providerID: selection.providerID, id: selection.id };
+      if (selection.variant) target.variant = selection.variant;
+      else if (ctx.model?.list) {
+        try {
+          const info = (await ctx.model.list()).find(model =>
+            model.providerID === selection.providerID && model.id === selection.id);
+          if (info?.variants?.some(variant => variant.id === 'none')) target.variant = 'none';
+        } catch { /* Variant detection is optional. */ }
+      }
+      const generate = async model => {
+        if (typeof ctx.experimental?.generate?.text === 'function') {
+          const result = await ctx.experimental.generate.text({ model, prompt });
+          return result?.text ?? '';
+        }
+        if (selection.sessionID && typeof ctx.session?.generate === 'function') {
+          const result = await ctx.session.generate({ sessionID: selection.sessionID, prompt });
+          return result?.text ?? '';
+        }
+        throw new Error('No hay un modelo en uso para analizar la ficha');
+      };
+      try {
+        return await generate(target);
+      } catch (error) {
+        if (!target.variant) throw error;
+        const { variant, ...plain } = target;
+        return generate(plain);
+      }
+    }
+
     async function samplingAssistant(exclude) {
       const snapshot = state.snapshot;
+      let selected = lastSelection && lastSelection.id !== exclude ? lastSelection : undefined;
+      if (!selected && typeof ctx.model?.default === 'function') {
+        try {
+          const value = await ctx.model.default();
+          if (value?.providerID && value.modelID) selected = { providerID: value.providerID, id: value.modelID };
+        } catch { /* Use a resident llama.cpp model below. */ }
+      }
+      if (selected) {
+        const local = selected.providerID === PROVIDER_ID
+          ? snapshot?.catalog.find(model => model.id === selected.id && model.resident)
+          : undefined;
+        if (local) return { model: local.id, ask: prompt => askLocal(snapshot, local, prompt) };
+        return { model: selected.id, ask: prompt => askSelected(selected, prompt) };
+      }
       const resident = (snapshot?.catalog ?? []).filter(model => model.resident && model.id !== exclude);
       const model = resident.find(model => model.variants.some(variant => variant.id === 'none')) ?? resident[0];
       if (!snapshot || !model) return undefined;
-      return {
-        model: model.id,
-        ask: async prompt => {
-          const caps = state.cache.entries[cacheKey(snapshot.baseURL, model.id)];
-          const response = await fetch(`${snapshot.baseURL}/chat/completions?autoload=false`, {
-            method: 'POST',
-            redirect: 'error',
-            headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) },
-            body: JSON.stringify({
-              model: model.id,
-              messages: [{ role: 'user', content: prompt }],
-              temperature: 0,
-              max_tokens: 400,
-              stream: false,
-              response_format: { type: 'json_object' },
-              ...(caps?.thinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
-            }),
-            signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(60000)]),
-          });
-          if (!response.ok) throw new Error(`El modelo cargado respondi? HTTP ${response.status}`);
-          const payload = await response.json();
-          return payload?.choices?.[0]?.message?.content ?? '';
-        },
-      };
+      return { model: model.id, ask: prompt => askLocal(snapshot, model, prompt) };
     }
 
     const rpc = await ctx.rpc.register(LlamacppRouter, {
@@ -673,6 +718,12 @@ export default Plugin.define({
           if (event.type === 'session.model.selected' || event.type === 'session.step.started') {
             const sessionID = detail?.sessionID;
             const model = detail?.model;
+            if (sessionID && model?.providerID && typeof model.id === 'string') {
+              lastSelection = {
+                sessionID, providerID: model.providerID, id: model.id,
+                ...(typeof model.variant === 'string' ? { variant: model.variant } : {}),
+              };
+            }
             if (sessionID && model?.providerID === PROVIDER_ID) sessionModels.set(sessionID, model.id);
             else if (sessionID) sessionModels.delete(sessionID);
             if (event.type === 'session.model.selected' && model?.providerID === PROVIDER_ID) {
@@ -692,6 +743,7 @@ export default Plugin.define({
           }
           if (event.type === 'session.deleted') {
             if (detail?.sessionID) sessionModels.delete(detail.sessionID);
+            if (detail?.sessionID && lastSelection?.sessionID === detail.sessionID) lastSelection = null;
             continue;
           }
           if (detail?.integrationID && detail.integrationID !== PROVIDER_ID) continue;
