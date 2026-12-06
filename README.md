@@ -7,9 +7,17 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.3.2` |
+| Versión | `1.3.3` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
+
+### Novedades en 1.3.3
+
+- **Muestreo por modelo**: perfiles independientes con y sin razonamiento, con valores por campo, herencia del servidor y prelación de los valores guardados.
+- **Autocompletar desde Hugging Face**: busca por identificador y nombre del GGUF, sigue el modelo base y muestra fuentes, valores y campos ya configurados antes de aplicar o reemplazar.
+- **Modelos nunca cargados**: aviso para cargarlos una vez y opciones para configurar ambos perfiles o autocompletar mientras tanto.
+- `/llamacpp-options` vuelve un nivel con `Esc` y los presupuestos muestran su valor efectivo y lo precargan.
+- La barra de carga oculta la etapa interna `text_model`.
 
 ### Novedades en 1.3.2
 
@@ -623,9 +631,17 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.3.2` |
+| Version | `1.3.3` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
+
+### What's new in 1.3.3
+
+- **Per-model sampling**: independent thinking and non-thinking profiles, saved per field, inheriting server values and taking precedence over them.
+- **Autocompletar desde Hugging Face**: searches by model identifier and GGUF filename, follows the base model, and shows sources, values, and already-configured fields before applying or replacing.
+- **Never-loaded models**: a notice to load them once, plus both profiles and autocomplete while waiting.
+- `/llamacpp-options` goes back one level with `Esc`, and budgets show their effective value and prefill it.
+- The load bar hides the internal `text_model` stage.
 
 ### What's new in 1.3.2
 
