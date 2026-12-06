@@ -128,11 +128,12 @@ test('Autocompletar busca por el nombre del modelo y guarda los dos perfiles sol
   await menu(h);
   const summary = h.dialog.calls[3];
   assert.equal(summary.kind, 'alert');
-  assert.match(summary.options.message, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/);
-  assert.match(summary.options.message, /temperature: 1 \(ya configurado\)/);
-  assert.match(summary.options.message, /top_p: 0\.95/);
-  assert.match(summary.options.message, /Sin razonamiento: temperature: 0\.7/);
-  assert.match(summary.options.message, /Método: ficha oficial/);
+  assert.match(summary.options.message, /Ficha oficial de Hugging Face · 1 fuente/);
+  assert.match(summary.options.message, /- Qwen\/Qwen4-35B-A3B/);
+  assert.match(summary.options.message, /Parámetro\s+Con razonamiento\s+Sin razonamiento/);
+  assert.match(summary.options.message, /Temperatura\s+1 \*/);
+  assert.match(summary.options.message, /0\.7/);
+  assert.match(summary.options.message, /Se añadirán 2 campos\. \* = ya configurado\./);
   assert.equal(h.dialog.calls[4].options.title, 'Aplicar recomendaciones');
   assert.deepEqual(h.dialog.calls[4].options.options.map(option => option.value), ['apply', 'replace', 'source', 'cancel']);
   assert.deepEqual(h.updates, [{
@@ -159,8 +160,10 @@ test('Autocompletar permite reemplazar valores ya configurados', async () => {
   });
   await menu(h);
   const summary = h.dialog.calls.find(call => call.kind === 'alert').options.message;
-  assert.match(summary, /temperature: 1 \(ya configurado\)/);
+  assert.match(summary, /Temperatura\s+1\b/);
+  assert.match(summary, /Todos los valores recomendados ya están configurados\./);
   assert.doesNotMatch(summary, /No hay valores claros/);
+  assert.deepEqual(h.dialog.calls.find(call => call.options?.title === 'Aplicar recomendaciones').options.options.map(option => option.value), ['replace', 'source', 'cancel']);
   assert.deepEqual(h.updates, [{
     operation: 'patch', path: 'sampling.replace', key: 'gemma4-e4b',
     value: {
