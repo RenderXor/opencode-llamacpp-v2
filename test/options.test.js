@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   pluginOptions, DEFAULT_OUTPUT, MAX_REFRESH_SECONDS, MIN_REFRESH_SECONDS, OPTIONS_VERSION,
   mergeOptions, editableOptions, overridesFrom, sanitizeOverrides, encodeOverrides, decodeOverrides, optionsKey,
-  locationKey, sanitizeEditable,
+  locationKey, sanitizeEditable, patchEditable,
 } from '../lib/options.js';
 import { DEFAULT_CONTEXT } from '../lib/router.js';
 
@@ -23,6 +23,15 @@ const defaults = {
   reasoning,
   sampling: {},
 };
+
+test('sampling.replace sobrescribe los campos recomendados y conserva el resto', () => {
+  const config = { sampling: { m: { thinking: { temperature: 1, top_k: 20 } } } };
+  const base = editableOptions(pluginOptions(config));
+  const current = editableOptions(pluginOptions(config));
+  patchEditable(current, base, { path: 'sampling.replace', key: 'm', value: { thinking: { temperature: 0.5 } } });
+  assert.deepEqual(current.sampling, { m: { thinking: { temperature: 0.5, top_k: 20 } } });
+  assert.throws(() => patchEditable(current, base, { path: 'sampling.replace', key: 'm', value: {} }), /no válido/);
+});
 
 test('aplica los valores por defecto si no hay opciones', () => {
   assert.deepEqual(pluginOptions(undefined), defaults);

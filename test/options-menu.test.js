@@ -129,14 +129,44 @@ test('Autocompletar busca por el nombre del modelo y guarda los dos perfiles sol
   const summary = h.dialog.calls[3];
   assert.equal(summary.kind, 'alert');
   assert.match(summary.options.message, /huggingface\.co\/Qwen\/Qwen4-35B-A3B/);
-  assert.match(summary.options.message, /Con razonamiento: top_p: 0\.95/);
+  assert.match(summary.options.message, /temperature: 1 \(ya configurado\)/);
+  assert.match(summary.options.message, /top_p: 0\.95/);
   assert.match(summary.options.message, /Sin razonamiento: temperature: 0\.7/);
   assert.match(summary.options.message, /Método: ficha oficial/);
   assert.equal(h.dialog.calls[4].options.title, 'Aplicar recomendaciones');
-  assert.deepEqual(h.dialog.calls[4].options.options.map(option => option.value), ['apply', 'source', 'cancel']);
+  assert.deepEqual(h.dialog.calls[4].options.options.map(option => option.value), ['apply', 'replace', 'source', 'cancel']);
   assert.deepEqual(h.updates, [{
     operation: 'patch', path: 'sampling.import', key: 'qwen4-35b-a3b-mtp',
     value: { thinking: { top_p: 0.95 }, noThinking: { temperature: 0.7 } },
+  }]);
+});
+
+test('Autocompletar permite reemplazar valores ya configurados', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.sampling = {
+    'gemma4-e4b': {
+      thinking: { temperature: 1, top_p: 0.95, top_k: 64 },
+      noThinking: { temperature: 1, top_p: 0.95, top_k: 64 },
+    },
+  };
+  snapshot.samplingModels = [{ id: 'gemma4-e4b', name: 'Gemma 4 E4B', hasNone: true, defaults: {} }];
+  const h = harness(['sampling', 'gemma4-e4b', 'autocomplete', 'replace'], { snapshot });
+  h.rpc.getSamplingRecommendations = async () => ({
+    candidates: [{ repo: 'google/gemma-4-E4B', url: 'https://huggingface.co/google/gemma-4-E4B' }],
+    sources: ['https://huggingface.co/google/gemma-4-E4B'],
+    method: 'card',
+    profiles: { thinking: { temperature: 1, top_p: 0.95, top_k: 64 }, noThinking: { temperature: 1, top_p: 0.95, top_k: 64 } },
+  });
+  await menu(h);
+  const summary = h.dialog.calls.find(call => call.kind === 'alert').options.message;
+  assert.match(summary, /temperature: 1 \(ya configurado\)/);
+  assert.doesNotMatch(summary, /No hay valores claros/);
+  assert.deepEqual(h.updates, [{
+    operation: 'patch', path: 'sampling.replace', key: 'gemma4-e4b',
+    value: {
+      thinking: { temperature: 1, top_p: 0.95, top_k: 64 },
+      noThinking: { temperature: 1, top_p: 0.95, top_k: 64 },
+    },
   }]);
 });
 

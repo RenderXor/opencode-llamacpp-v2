@@ -203,7 +203,7 @@ test('resuelve cadenas de base_model hasta el modelo fundacional', async () => {
   assert.equal(result.profiles.thinking.temperature, 1);
 });
 
-test('usa el nombre del archivo local como alias de b?squeda', async () => {
+test('usa el nombre del archivo local como alias de búsqueda', async () => {
   const seen = [];
   const result = await fetchSamplingRecommendations({
     model: 'tiel-coder-1.5-35b-a3b-mtp',

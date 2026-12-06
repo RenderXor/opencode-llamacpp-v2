@@ -500,6 +500,10 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     });
     assert.deepEqual(await body('high'), { ...original, temperature: 0, top_p: 0.9 });
     assert.deepEqual(await body('none'), { ...none, top_p: 0.8 });
+    await host.rpc.applyOptions({
+      operation: 'patch', path: 'sampling.replace', key: 'a-model', value: { thinking: { temperature: 0.5 } },
+    });
+    assert.deepEqual(await body('high'), { ...original, temperature: 0.5, top_p: 0.9 });
     await host.rpc.applyOptions({ operation: 'reset' });
     assert.deepEqual(await body(), original);
 
