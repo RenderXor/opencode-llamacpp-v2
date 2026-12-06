@@ -161,20 +161,24 @@ test('TUI registration contract shows toasts and progress and resubscribes after
       model: {
         sync: async () => {},
         list: () => [
-          { id: 'test', providerID: 'llama.cpp', variants: [{ id: 'low' }, { id: 'medium' }] },
+          { id: 'test', providerID: 'llama.cpp', variants: [{ id: 'low', body: { reasoning_budget_tokens: 512 } }, { id: 'medium' }] },
           { id: 'external', providerID: 'other', variants: [{ id: 'other-private-level' }] },
         ],
       },
     };
     const choices=['reasoning.budgets','low',undefined];
     context.ui.dialog.select=async dialog=>{
-      if(dialog.title==='Presupuestos por nivel') {
-        assert.deepEqual(dialog.options.map(option=>option.value),['low','medium']);
+       if(dialog.title==='Presupuestos por nivel') {
+         assert.deepEqual(dialog.options.map(option=>option.value),['low','medium']);
+         assert.equal(dialog.options[0].description, '512 tokens · por defecto');
       }
       return choices.shift();
     };
     context.ui.dialog.alert=async()=>{choices.length=0;};
-    context.ui.dialog.prompt=async()=> '1024';
+    context.ui.dialog.prompt=async dialog=>{
+      assert.equal(dialog.value,'512');
+      return '1024';
+    };
     await command.run();
     assert.equal(getOptionsCalls,1);
     assert.deepEqual(changes,[{operation:'patch',path:'reasoning.budgets',key:'low',value:1024}]);

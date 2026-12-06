@@ -107,7 +107,10 @@ export default Plugin.define({
           .map(model => ({
             id: model.id,
             name: model.name ?? model.id,
-            variants: (model.variants ?? []).map(variant => variant.id),
+            variants: (model.variants ?? []).map(variant => ({
+              id: variant.id,
+              budget: variant.body?.reasoning_budget_tokens,
+            })),
           }));
       } catch {
         return [];

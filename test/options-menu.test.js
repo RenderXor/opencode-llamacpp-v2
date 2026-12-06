@@ -274,9 +274,11 @@ test('avisa mientras aplica', async () => {
 
 test('editar presupuestos guarda los tokens', async () => {
   const snapshot = baseSnapshot();
-  snapshot.effective.reasoning.levels = ['high'];
+  snapshot.effective.reasoning.budgets = { high: 4096 };
   const harnessed = harness(['reasoning.budgets', 'high', '2048', undefined], { snapshot });
   await menu(harnessed);
+  assert.equal(harnessed.dialog.calls[1].options.options[0].description, '4096 tokens · configurado');
+  assert.equal(harnessed.dialog.calls[2].options.value, '4096');
   assert.equal(harnessed.updates.length, 1);
   assert.deepEqual(harnessed.updates[0], {
     operation: 'patch', path: 'reasoning.budgets', key: 'high', value: 2048,
@@ -290,21 +292,25 @@ test('avisa cuando el guardado queda pendiente de aplicar al catálogo', async (
   assert.match(harnessed.toasts.at(-1).message, /guardadas.*pendiente/i);
 });
 
-test('el editor ofrece las variantes detectadas sin declarar niveles de reserva', async () => {
-  const harnessed = harness(['reasoning.budgets', 'low', '1024', undefined]);
+test('el editor muestra los presupuestos efectivos y precarga solo los valores únicos', async () => {
+  const harnessed = harness(['reasoning.budgets', 'medium', undefined, 'low', '512', undefined]);
   await openOptionsMenu({
     rpc: harnessed.rpc,
     dialog: harnessed.dialog,
     models: async () => [
-      { id: 'm1', variants: ['none', 'low', 'medium', 'high', 'max'] },
-      { id: 'm2', variants: ['medium', 'high'] },
+      { id: 'm1', variants: [{ id: 'low', budget: 512 }, { id: 'medium', budget: 2048 }, { id: 'max' }] },
+      { id: 'm2', variants: [{ id: 'medium' }, { id: 'high' }] },
     ],
   });
   const select = harnessed.dialog.calls[1];
-  assert.deepEqual(select.options.options.map(option => option.value), ['none', 'low', 'medium', 'high', 'max']);
-  assert.deepEqual(harnessed.updates, [
-    { operation: 'patch', path: 'reasoning.budgets', key: 'low', value: 1024 },
+  assert.deepEqual(select.options.options, [
+    { title: 'low', value: 'low', description: '512 tokens · por defecto' },
+    { title: 'medium', value: 'medium', description: 'Según el modelo: 2048 tokens / sin presupuesto del plugin' },
+    { title: 'max', value: 'max', description: 'Sin presupuesto del plugin' },
+    { title: 'high', value: 'high', description: 'Sin presupuesto del plugin' },
   ]);
+  assert.deepEqual(harnessed.dialog.calls.filter(call => call.kind === 'prompt').map(call => call.options.value), ['', '512']);
+  assert.deepEqual(harnessed.updates, []);
 });
 
 test('si falla el catálogo, los presupuestos aún ofrecen los niveles locales', async () => {
