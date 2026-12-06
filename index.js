@@ -235,7 +235,9 @@ export default Plugin.define({
         defaults: editableOptions(pluginOptions(undefined)),
         samplingModels: (state.snapshot?.catalog ?? []).map(model => ({
           id: model.id, name: model.name, hasNone: model.variants.some(variant => variant.id === 'none'),
-          resident: model.resident === true, searchName: model.searchName, defaults: model.samplingDefaults ?? {},
+          resident: model.resident === true,
+          ...(typeof model.searchName === 'string' ? { searchName: model.searchName } : {}),
+          defaults: model.samplingDefaults ?? {},
         })),
       };
     }

@@ -429,6 +429,14 @@ async function withRouterHost(run, { sse = false } = {}) {
   }
 }
 
+test('omite searchName cuando el modelo no declara una ruta de archivo', async () => {
+  await withRouterHost(async host => {
+    const snapshot = await host.rpc.getOptions();
+    const model = snapshot.samplingModels.find(item => item.id === 'a-model');
+    assert.equal(Object.hasOwn(model, 'searchName'), false);
+  });
+});
+
 test('el muestreo se guarda por modo y solo modifica los campos editados de la petición', async () => {
   await withRouterHost(async host => {
     let loaded = true;
