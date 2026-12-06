@@ -72,6 +72,22 @@ function menu(harnessed) {
   });
 }
 
+test('el muestreo muestra el valor del servidor y guarda un único campo para none', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.sampling = { m1: { thinking: { temperature: 0.9 } } };
+  snapshot.samplingModels = [{
+    id: 'm1', name: 'Modelo 1', hasNone: true, defaults: { temperature: 1, top_p: 0.949999988079071 },
+  }];
+  const h = harness(['sampling', 'm1', 'noThinking', 'temperature', '0,7'], { snapshot });
+  await menu(h);
+  assert.equal(h.dialog.calls[3].options.options.find(option => option.value === 'top_p').description, '0.95 · servidor');
+  assert.equal(h.dialog.calls[4].options.value, '1');
+  assert.deepEqual(h.updates, [{
+    operation: 'patch', path: 'sampling', key: 'm1',
+    value: { mode: 'noThinking', field: 'temperature', value: 0.7 },
+  }]);
+});
+
 test('toggleLevel añade y quita sin duplicar', () => {
   assert.deepEqual(toggleLevel(['low'], 'high'), ['low', 'high']);
   assert.deepEqual(toggleLevel(['low', 'high'], 'low'), ['high']);

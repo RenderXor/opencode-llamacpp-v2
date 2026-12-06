@@ -1,9 +1,23 @@
 import { Rpc } from '@opencode/plugin/rpc';
+import { SAMPLING_FIELDS, SAMPLING_MODES } from './lib/sampling.js';
 
 const EMPTY = { type: 'object', additionalProperties: false };
 const LEVELS = { type: 'array', items: { type: 'string' } };
 const MODELS = { type: 'object', additionalProperties: LEVELS };
 const BUDGETS = { type: 'object', additionalProperties: { type: 'number' } };
+const SAMPLING_VALUES = {
+  type: 'object',
+  properties: Object.fromEntries(Object.keys(SAMPLING_FIELDS).map(field => [field, { type: 'number' }])),
+  additionalProperties: false,
+};
+const SAMPLING = {
+  type: 'object',
+  additionalProperties: {
+    type: 'object',
+    properties: Object.fromEntries(Object.keys(SAMPLING_MODES).map(mode => [mode, SAMPLING_VALUES])),
+    additionalProperties: false,
+  },
+};
 const REASONING = {
   type: 'object',
   properties: {
@@ -20,6 +34,7 @@ const EDITABLE_PROPERTIES = {
   fallbackContext: { type: 'number' },
   refreshIntervalSeconds: { type: 'number' },
   reasoning: REASONING,
+  sampling: SAMPLING,
 };
 const EDITABLE_FULL = {
   type: 'object',
@@ -39,6 +54,20 @@ const OPTIONS_SNAPSHOT = {
     overrides: EDITABLE_PARTIAL,
     effective: EDITABLE_FULL,
     defaults: EDITABLE_FULL,
+    samplingModels: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          hasNone: { type: 'boolean' },
+          defaults: SAMPLING_VALUES,
+        },
+        required: ['id', 'name', 'hasNone', 'defaults'],
+        additionalProperties: false,
+      },
+    },
   },
   required: ['config', 'overrides', 'effective', 'defaults'],
   additionalProperties: false,

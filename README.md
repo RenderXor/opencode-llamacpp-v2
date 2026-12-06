@@ -377,6 +377,8 @@ Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si falla
 
 «Opciones aplicadas» confirma que el catálogo ya se ha actualizado. Una sesión abierta puede necesitar reseleccionar el modelo o la variante después de desactivar los niveles de razonamiento.
 
+En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_p` y las penalizaciones. El perfil **Con razonamiento** se usa con los niveles de esfuerzo y con la selección predeterminada. **Sin razonamiento**, disponible si el modelo ofrece `none`, solo se aplica al seleccionar esa variante. Ambos muestran los mismos valores de llama.cpp cuando están disponibles. Solo se guardan y envían los campos que cambies en cada perfil; para volver al valor del servidor, deja el campo vacío.
+
 `reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
 `fallbackContext` solo se usa cuando el servidor no declara `context_length`. Si algún modelo aún tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
@@ -984,6 +986,8 @@ The menu shows all eight options with their effective value and origin: the proj
 While a change is applied, the TUI shows a notice. If saving fails, it reports an error. If saving succeeds but refreshing the router fails, the TUI reports that the catalog update is pending. The next successful refresh applies the saved values; you can trigger it with `/llamacpp-refresh`. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
 
 “Opciones aplicadas” confirms that the catalog has been updated. An open session may need to reselect the model or variant after disabling reasoning levels.
+
+Use **Muestreo por modelo** (per-model sampling) to edit temperature, `top_p`, `top_k`, `min_p`, and penalties. **Con razonamiento** applies to effort variants and the default selection. **Sin razonamiento** is available for models with a `none` variant and only applies when that variant is selected. Both profiles show the same llama.cpp defaults when available. Only the fields you change in each profile are saved and sent; clear a field to inherit the server value again.
 
 `reasoning: false` is equivalent to `reasoning.enabled: false`: it disables variant publishing, but the plugin still reads `/props` for tools and context.
 

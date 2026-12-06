@@ -54,7 +54,7 @@ async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
     try {
       const fresh = await fetchProps(baseURL, apiKey, raw.id, signal);
       if (!fresh) return;
-      props[raw.id] = { nCtx: fresh.nCtx, slots: fresh.slots, modalities: fresh.modalities };
+      props[raw.id] = { nCtx: fresh.nCtx, slots: fresh.slots, modalities: fresh.modalities, sampling: fresh.sampling };
       if (fresh.caps) {
         const key = cacheKey(baseURL, raw.id);
         const fingerprint = presetFingerprint(raw);
@@ -62,12 +62,15 @@ async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
         const unchanged = previous
           && previous.fingerprint === fingerprint
           && previous.supports === fresh.caps.supports
+          && previous.thinking === fresh.caps.thinking
           && previous.tools === fresh.caps.tools
           && previous.build === fresh.caps.build
+          && JSON.stringify(previous.sampling) === JSON.stringify(fresh.sampling)
           && JSON.stringify(previous.levels) === JSON.stringify(fresh.caps.levels)
           && JSON.stringify(previous.rejected) === JSON.stringify(fresh.caps.rejected);
         entries[key] = {
           ...fresh.caps,
+          ...(fresh.sampling ? { sampling: fresh.sampling } : {}),
           fingerprint,
           capturedAt: unchanged ? previous.capturedAt : Date.now(),
         };
@@ -202,12 +205,34 @@ export default Plugin.define({
       if (snapshot) editor.add(makeProvider(snapshot));
     });
 
+    const samplingReg = await ctx.session?.hook('http.request', async event => {
+      if (closing || event.kind !== 'primary' || event.model.providerID !== PROVIDER_ID) return;
+      const { id, variant } = event.model;
+      const sampling = state.options.sampling;
+      if (!Object.hasOwn(sampling, id)) return;
+      const profile = sampling[id][variant === 'none' ? 'noThinking' : 'thinking'];
+      const snapshot = state.snapshot;
+      if (!profile || !snapshot || event.request.method !== 'POST'
+        || event.request.url !== `${snapshot.baseURL}/chat/completions`
+        || !snapshot.catalog.some(model => model.id === id)) return;
+
+      const body = await event.request.clone().json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || body.model !== id) return;
+      const headers = new Headers(event.request.headers);
+      headers.delete('content-length');
+      event.request = new Request(event.request, { headers, body: JSON.stringify({ ...body, ...profile }) });
+    }, { providerID: PROVIDER_ID });
+
     function optionsSnapshot() {
       return {
         config: configEditable,
         overrides: sanitizeOverrides(state.overrides),
         effective: editableOptions(state.options),
         defaults: editableOptions(pluginOptions(undefined)),
+        samplingModels: (state.snapshot?.catalog ?? []).map(model => ({
+          id: model.id, name: model.name, hasNone: model.variants.some(variant => variant.id === 'none'),
+          defaults: model.samplingDefaults ?? {},
+        })),
       };
     }
 
@@ -241,7 +266,7 @@ export default Plugin.define({
     }
 
     async function saveOptions(editable) {
-      const next = sanitizeEditable(editable, configEditable);
+      const next = sanitizeEditable(editable, { ...configEditable, sampling: state.options.sampling });
       const patch = overridesFrom(configEditable, editableOptions(pluginOptions(next)));
       if (ctx.storage) await ctx.storage.set(storageKey, encodeOverrides(patch));
       state.overrides = patch;
@@ -646,7 +671,7 @@ export default Plugin.define({
       stopProgressStream();
       lifecycle.abort();
       configureTimer();
-      await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose()]);
+      await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose(), samplingReg?.dispose()]);
     };
   },
 });

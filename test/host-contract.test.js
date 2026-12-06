@@ -370,6 +370,10 @@ async function withRouterHost(run, { sse = false } = {}) {
         await host.afterPublication?.();
       },
     },
+    session: { hook: async (name, callback) => {
+      if (name === 'http.request') host.requestHook = callback;
+      return registration;
+    } },
     command: { transform: async callback => {
       callback({ add: command => { host.refresh = command.execute; } });
       return registration;
@@ -388,7 +392,9 @@ async function withRouterHost(run, { sse = false } = {}) {
   };
   globalThis.fetch = async (input, request) => {
     const url = new URL(input);
-    if (url.pathname === '/props') return { ok: true, json: async () => ({ role: 'router' }) };
+    if (url.pathname === '/props' && !url.searchParams.has('model')) {
+      return { ok: true, json: async () => ({ role: 'router' }) };
+    }
     if (url.pathname === '/models/sse') {
       if (!sse) return { ok: false, status: 404 };
       return { ok: true, body: new ReadableStream({
@@ -414,6 +420,69 @@ async function withRouterHost(run, { sse = false } = {}) {
     globalThis.fetch = originalFetch;
   }
 }
+
+test('el muestreo se guarda por modo y solo modifica los campos editados de la petición', async () => {
+  await withRouterHost(async host => {
+    let loaded = true;
+    host.list = async url => url.pathname === '/props'
+      ? { ok: true, json: async () => ({
+        chat_template: '{{ enable_thinking }}',
+        chat_template_caps: { supports_reasoning_effort: true, reasoning_effort_levels: ['high'] },
+        default_generation_settings: { params: { temperature: 1, top_p: 0.95, min_p: 0 } },
+      }) }
+      : { ok: true, json: async () => ({ data: [{
+        id: 'a-model', status: { value: loaded ? 'loaded' : 'unloaded', args: ['-c', '4096'] },
+      }] }) };
+    await host.refresh();
+    loaded = false;
+    await host.refresh();
+    const snapshot = await host.rpc.getOptions();
+    assert.deepEqual(snapshot.samplingModels, [{
+      id: 'a-model', name: 'a-model', hasNone: true, defaults: { temperature: 1, top_p: 0.95, min_p: 0 },
+    }]);
+
+    const original = { model: 'a-model', top_k: 20 };
+    async function body(variant, { providerID = 'llama.cpp', url = 'http://a.invalid/v1/chat/completions' } = {}) {
+      const event = {
+        model: { providerID, id: 'a-model', variant },
+        kind: 'primary',
+        request: new Request(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(variant === 'none'
+            ? { ...original, chat_template_kwargs: { enable_thinking: false } }
+            : original),
+        }),
+      };
+      await host.requestHook(event);
+      return event.request.json();
+    }
+    const none = { ...original, chat_template_kwargs: { enable_thinking: false } };
+    const save = (mode, field, value) => host.rpc.applyOptions({
+      operation: 'patch', path: 'sampling', key: 'a-model', value: { mode, field, value },
+    });
+    await Promise.all([save('thinking', 'temperature', 0), save('noThinking', 'top_p', 0.8)]);
+    assert.deepEqual(await body(), { ...original, temperature: 0 });
+    assert.deepEqual(await body('high'), { ...original, temperature: 0 });
+    assert.deepEqual(await body('none'), { ...none, top_p: 0.8 });
+    assert.deepEqual(await body(undefined, { providerID: 'other' }), original);
+    assert.deepEqual(await body(undefined, { url: 'http://b.invalid/v1/chat/completions' }), original);
+    await assert.rejects(save('noThinking', 'top_p', 1.1), /no válido/);
+
+    const updated = await host.rpc.getOptions();
+    assert.deepEqual(updated.overrides.sampling, {
+      'a-model': { thinking: { temperature: 0 }, noThinking: { top_p: 0.8 } },
+    });
+    assert.deepEqual([...host.storage.entries()].find(([key]) => key.startsWith('options-v1:'))[1].values.sampling,
+      updated.overrides.sampling);
+    const { sampling, ...oldOptions } = updated.effective;
+    await host.rpc.updateOptions({ options: { ...oldOptions, maxOutputTokens: 1024 } });
+    assert.deepEqual((await host.rpc.getOptions()).effective.sampling, sampling);
+    await save('noThinking', 'top_p', null);
+    assert.deepEqual(await body('none'), none);
+    await host.rpc.applyOptions({ operation: 'reset' });
+    assert.deepEqual(await body(), original);
+  });
+});
 
 test('consulta la nueva cuenta aunque el refresco anterior siga en curso', async () => {
   await withRouterHost(async host => {

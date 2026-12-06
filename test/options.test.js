@@ -21,6 +21,7 @@ const defaults = {
   interval: 0,
   intervalSeconds: 0,
   reasoning,
+  sampling: {},
 };
 
 test('aplica los valores por defecto si no hay opciones', () => {
@@ -43,6 +44,7 @@ test('las opciones declaradas sobrescriben los valores por defecto', () => {
     interval: 0,
     intervalSeconds: 0,
     reasoning,
+    sampling: {},
   });
 });
 
