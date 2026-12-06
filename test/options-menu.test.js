@@ -59,6 +59,7 @@ function harness(script, { snapshot = baseSnapshot(), rejectGet = false, applica
       else updates.push(input);
       return { snapshot: current, application };
     },
+    getSamplingRecommendations: async () => ({ candidates: [], sources: [], method: 'card', profiles: {} }),
   };
   return { dialog, updates, resets, toasts, rpc };
 }
@@ -71,6 +72,21 @@ function menu(harnessed) {
     models: async () => [{ id: 'm1', name: 'Modelo 1' }],
   });
 }
+
+test('un modelo nunca cargado avisa y ofrece ambos perfiles y autocompletar', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.samplingModels = [{ id: 'nuevo', name: 'Modelo nuevo', hasNone: false, resident: false, defaults: {} }];
+  const h = harness(['sampling', 'nuevo', undefined, undefined], { snapshot });
+  await menu(h);
+  const notice = h.dialog.calls.find(call => call.kind === 'alert');
+  assert.ok(notice);
+  assert.match(notice.options.message, /no se ha cargado/i);
+  assert.match(notice.options.message, /carga el modelo una vez/i);
+  const modes = h.dialog.calls.find(call => call.options?.title === 'Modelo nuevo');
+  assert.deepEqual(modes.options.options.map(option => option.value), ['thinking', 'noThinking', 'autocomplete']);
+  assert.match(modes.options.options.find(option => option.value === 'noThinking').description, /cargar/i);
+  assert.deepEqual(h.updates, []);
+});
 
 test('el muestreo muestra el valor del servidor y guarda un único campo para none', async () => {
   const snapshot = baseSnapshot();
