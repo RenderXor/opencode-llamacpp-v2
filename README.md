@@ -11,6 +11,13 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
+### Novedades en 1.3.4
+
+- **Razonamiento durante la compactación**: puedes desactivarlo para los resúmenes de sesión de llama.cpp sin cambiar el razonamiento de los mensajes normales. Si el modelo solo permite elegir el nivel, el plugin usa el esfuerzo mínimo verificado.
+- **Idioma del plugin**: puedes elegir español, inglés o detección automática del idioma de la TUI en `/llamacpp-options`.
+- **Menú de opciones simplificado**: el muestreo, la compactación y el idioma quedan en el menú principal. Las variantes, los límites de razonamiento y los ajustes del catálogo pasan a **Ajustes avanzados**.
+- **Límites de razonamiento más claros**: el menú distingue los límites por variante de los heredados del servidor e indica cuándo no se puede aplicar un límite, como en la variante `none` que desactiva el razonamiento.
+
 ### Novedades en 1.3.3
 
 - **Muestreo por modelo**: perfiles independientes con y sin razonamiento, con valores por campo, herencia del servidor y prelación de los valores guardados.
@@ -634,6 +641,13 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 | Version | `1.3.4` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
+
+### What's new in 1.3.4
+
+- **Reasoning during compaction**: you can turn it off for llama.cpp session summaries without changing reasoning for regular messages. If the model only supports selecting an effort level, the plugin uses the lowest verified effort.
+- **Plugin language**: choose English, Spanish, or automatic detection of the TUI language in `/llamacpp-options`.
+- **Simpler options menu**: sampling, compaction, and language stay in the main menu. Variants, reasoning limits, and catalog settings move to **Advanced settings**.
+- **Clearer reasoning limits**: the menu distinguishes per-variant limits from server defaults and shows when a limit does not apply, such as for the `none` variant that turns reasoning off.
 
 ### What's new in 1.3.3
 
