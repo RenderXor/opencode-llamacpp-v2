@@ -17,7 +17,7 @@ test('/v1 base URL and reverse proxy prefix', () => {
   assert.equal(normalizeBaseURL('http://127.0.0.1:8080'), 'http://127.0.0.1:8080/v1');
   assert.equal(routerModelsURL(normalizeBaseURL('https://server/llama/v1')), 'https://server/llama/models');
   assert.throws(()=>normalizeBaseURL('ftp://host'),/http/);
-  assert.throws(()=>normalizeBaseURL('http://user:secret@host'),/contraseña/);
+  assert.throws(()=>normalizeBaseURL('http://user:secret@host'),/credentials/);
 });
 
 test('el refresco manual pide al router que recargue sus fuentes', () => {
@@ -155,7 +155,7 @@ test('fallback context is configurable and zero disables it', () => {
   model.status.args=['llama-server'];
   model.context_length=undefined;
   assert.equal(mapModel(model,{fallbackContext:32768}).context,32768);
-  assert.equal(mapModel(model,{fallbackContext:0}).error,'no-context: No hay --ctx-size válido');
+  assert.equal(mapModel(model,{fallbackContext:0}).error,'no-context: no valid context size');
 });
 
 test('omits models that are not available even with a fallback', () => {

@@ -77,6 +77,7 @@ test('parseCaps detecta enable_thinking cuando no hay niveles de esfuerzo', () =
     levels: [],
     rejected: [],
     thinking: true,
+    templateControls: { thinkingToggle: true, thinkingBlock: false, effortHint: false },
     tools: true,
     build: undefined,
   });
@@ -233,8 +234,11 @@ test('variantsFor permite sobrescribir los presupuestos por defecto', () => {
   const variants = variantsFor(
     'qwen',
     { supports: false, levels: [], rejected: [], thinking: true },
-    { budgets: { high: 4096, max: 1024 } },
+    { budgets: { none: 64, high: 4096, max: 1024 } },
   );
+  assert.deepEqual(variants.find(variant => variant.id === 'none').body, {
+    chat_template_kwargs: { enable_thinking: false },
+  });
   assert.deepEqual(
     variants.find(variant => variant.id === 'high').body,
     { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 4096 },
@@ -243,6 +247,11 @@ test('variantsFor permite sobrescribir los presupuestos por defecto', () => {
     variants.find(variant => variant.id === 'max').body,
     { chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 1024 },
   );
+});
+
+test('variantsFor conserva el presupuesto para un nivel none nativo', () => {
+  const [variant] = variantsFor('model', { supports: true, levels: ['none'] }, { budgets: { none: 128 } });
+  assert.deepEqual(variant, { id: 'none', settings: { reasoningEffort: 'none' }, body: { reasoning_budget_tokens: 128 } });
 });
 
 test('variantsFor añade el presupuesto de usuario a niveles de esfuerzo', () => {

@@ -3,6 +3,7 @@ import { jsx } from '@opentui/solid/jsx-runtime';
 import { LlamacppRouter } from './rpc.js';
 import { openOptionsMenu } from './lib/options-menu.js';
 import { formatProgressBar, progressPercent } from './lib/progress.js';
+import { clientLocales, formatError, isLanguage, isMessageKey, resolveLocale, translator } from './lib/i18n.js';
 
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
 const BAR_WIDTH = 10;
@@ -13,7 +14,9 @@ export default Plugin.define({
   id: 'opencode-llamacpp-v2.tui',
   setup(context) {
     const currentDirectory = context.location?.directory ?? context.data?.location?.default?.().directory;
-    const initialProgress = { model: '', status: 'idle', value: null, current: '', phase: '' };
+    const candidates = clientLocales();
+    const configuredLanguage = context.options?.language;
+    const initialProgress = { model: '', status: 'idle', value: null, current: '', phase: '', language: configuredLanguage };
     let progress;
     let setProgress;
     if (typeof context.storage?.memory === 'function') {
@@ -28,21 +31,32 @@ export default Plugin.define({
     let stopServerEvents = () => {};
     let hideTimer;
     let closed = false;
+    let languageRevision = 0;
+    /** @type {import('./lib/i18n.js').Translate} */
+    const t = (key, values) => translator(resolveLocale(progress.language ?? configuredLanguage, ...candidates))(key, values);
+    const setLanguage = value => {
+      if (!isLanguage(value) || closed) return;
+      languageRevision++;
+      setProgress(draft => { draft.language = value; });
+    };
+
+    const matchesLocation = event => !currentDirectory || !event?.location?.directory
+      || event.location.directory === currentDirectory;
 
     const onToast = event => {
-      if (currentDirectory && event?.location?.directory && event.location.directory !== currentDirectory) return;
+      if (!matchesLocation(event)) return;
       const data = event?.data;
       if (!data || typeof data.message !== 'string') return;
       context.ui.toast.show({
         title: typeof data.title === 'string' ? data.title : 'llama.cpp',
-        message: data.message,
+        message: isMessageKey(data.key) ? t(data.key, data.values) : data.message,
         variant: VARIANTS.has(data.variant) ? data.variant : 'info',
         ...(typeof data.duration === 'number' && Number.isFinite(data.duration) ? { duration: data.duration } : {}),
       });
     };
 
     const onProgress = event => {
-      if (currentDirectory && event?.location?.directory && event.location.directory !== currentDirectory) return;
+      if (!matchesLocation(event)) return;
       const data = event?.data;
       if (!data || typeof data.model !== 'string' || data.status === 'reload') return;
       const terminalDownload = data.phase === 'download' && HIDE_DELAY.has(data.status);
@@ -74,13 +88,13 @@ export default Plugin.define({
       const model = typeof progress.model === 'string' && progress.model ? progress.model : 'llama.cpp';
       const short = model.length > 22 ? `${model.slice(0, 21)}…` : model;
       if (progress.status === 'failed') {
-        const action = progress.phase === 'download' ? 'descargar' : 'cargar';
-        return jsx('text', { fg: context.theme?.text?.base, children: `${short}: error al ${action}` });
+        const key = progress.phase === 'download' ? 'downloadFailed' : 'loadFailed';
+        return jsx('text', { fg: context.theme?.text?.base, children: t(key, { model: short }) });
       }
       const value = Number.isFinite(progress.value) ? progress.value : progress.status === 'loaded' ? 1 : undefined;
       if (value === undefined) {
-        const verb = progress.status === 'downloading' || progress.phase === 'download' ? 'descargando…' : 'cargando…';
-        return jsx('text', { fg: context.theme?.text?.base, children: `${short} ${verb}` });
+        const key = progress.status === 'downloading' || progress.phase === 'download' ? 'modelDownloading' : 'modelLoading';
+        return jsx('text', { fg: context.theme?.text?.base, children: t(key, { model: short }) });
       }
       const bar = formatProgressBar(value, BAR_WIDTH);
       const percent = progressPercent(value);
@@ -93,7 +107,7 @@ export default Plugin.define({
         disposeSlot = context.ui.slot({ append: 'prompt.footer.status', render: renderProgress });
       }
     } catch (error) {
-      console.warn(`[opencode-llamacpp-v2] No se pudo registrar la barra de progreso: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[opencode-llamacpp-v2] ${t('progressRegistrationFailed', { detail: formatError(t, error) })}`);
     }
 
     const listModels = async () => {
@@ -110,6 +124,7 @@ export default Plugin.define({
             variants: (model.variants ?? []).map(variant => ({
               id: variant.id,
               budget: variant.body?.reasoning_budget_tokens,
+              thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
             })),
           }));
       } catch {
@@ -124,11 +139,14 @@ export default Plugin.define({
           dialog: context.ui.dialog,
           toast: context.ui.toast,
           models: listModels,
+          clientLocales: candidates,
+          language: progress.language ?? configuredLanguage,
+          onLanguageChange: setLanguage,
         });
       } catch (error) {
         context.ui.toast?.show?.({
           title: 'llama.cpp',
-          message: `No se pudieron abrir las opciones: ${error instanceof Error ? error.message : String(error)}`,
+          message: t('openOptionsError', { detail: formatError(t, error) }),
           variant: 'error',
           duration: 5000,
         });
@@ -142,8 +160,8 @@ export default Plugin.define({
           priority: 10,
           commands: [{
             id: 'llamacpp.options',
-            title: 'Opciones de llama.cpp',
-            description: 'Ver y modificar los parámetros del plugin',
+            title: t('optionsTitle'),
+            description: t('optionsDescription'),
             group: 'llama.cpp',
             palette: true,
             slash: { name: 'llamacpp-options' },
@@ -152,7 +170,7 @@ export default Plugin.define({
         }));
       }
     } catch (error) {
-      console.warn(`[opencode-llamacpp-v2] No se pudo registrar /llamacpp-options: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[opencode-llamacpp-v2] ${t('commandRegistrationFailed', { detail: formatError(t, error) })}`);
     }
 
     const subscribe = () => {
@@ -164,13 +182,21 @@ export default Plugin.define({
         if (typeof offToast === 'function') offs.push(offToast);
         const offProgress = router.events.on('progress', onProgress);
         if (typeof offProgress === 'function') offs.push(offProgress);
+        const offLanguage = router.events.on('language', event => {
+          if (matchesLocation(event)) setLanguage(event.data?.value);
+        });
+        if (typeof offLanguage === 'function') offs.push(offLanguage);
         unsubscribe = () => {
           for (const off of offs) {
             try { off(); } catch { /* The previous subscription may already be closed. */ }
           }
         };
+        const revision = ++languageRevision;
+        void router.getOptions({}).then(snapshot => {
+          if (revision === languageRevision) setLanguage(snapshot.effective?.language);
+        }).catch(() => { /* The menu also reads settings after the server activates. */ });
       } catch (error) {
-        console.warn(`[opencode-llamacpp-v2] No se pudo suscribir a los avisos de la TUI: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[opencode-llamacpp-v2] ${t('eventSubscriptionFailed', { detail: formatError(t, error) })}`);
       }
     };
 
@@ -193,7 +219,7 @@ export default Plugin.define({
         });
       }
     } catch (error) {
-      console.warn(`[opencode-llamacpp-v2] No se pudo observar la reconexión del servidor: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`[opencode-llamacpp-v2] ${t('reconnectSubscriptionFailed', { detail: formatError(t, error) })}`);
     }
 
     return () => {

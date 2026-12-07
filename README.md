@@ -7,7 +7,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.3.3` |
+| Versión | `1.3.4` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
 
@@ -15,7 +15,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 
 - **Muestreo por modelo**: perfiles independientes con y sin razonamiento, con valores por campo, herencia del servidor y prelación de los valores guardados.
 - **Autocompletar desde Hugging Face**: busca por identificador y nombre del GGUF, sigue el modelo base y muestra fuentes, valores y campos ya configurados antes de aplicar o reemplazar.
-- **Modelos nunca cargados**: aviso para cargarlos una vez y opciones para configurar ambos perfiles o autocompletar mientras tanto.
+- **Modelos nunca cargados**: se puede editar o autocompletar el perfil principal mientras se confirma si el modelo admite `none`.
 - `/llamacpp-options` vuelve un nivel con `Esc` y los presupuestos muestran su valor efectivo y lo precargan.
 - La barra de carga oculta la etapa interna `text_model`.
 
@@ -338,7 +338,7 @@ La caché es persistente entre reinicios de OpenCode. Un modelo dormido conserva
 
 ### Presupuestos
 
-Los modelos sin niveles ya usan presupuestos por defecto (`low=512`, `medium=2048`, `high=8192`). Puedes sobrescribirlos:
+Cuando una plantilla permite activar el razonamiento pero no anuncia niveles propios, el plugin usa presupuestos por defecto (`low=512`, `medium=2048`, `high=8192`). Puedes sobrescribirlos:
 
 ```jsonc
 "reasoning": {
@@ -352,7 +352,7 @@ Los modelos sin niveles ya usan presupuestos por defecto (`low=512`, `medium=204
 
 `reasoning_effort` es una pista para la plantilla Jinja, no un límite duro. Para acotar de verdad, usa un presupuesto.
 
-También puedes ajustarlos en `/llamacpp-options` → **Presupuestos por nivel**. El menú muestra el presupuesto efectivo de cada nivel, configurado o detectado en las variantes, y lo precarga al editar. Si el mismo nivel tiene valores distintos entre modelos, los enumera y deja el campo vacío; al guardar se aplica a ese nivel.
+En `/llamacpp-options` → **Ajustes avanzados** → **Límites de tokens de razonamiento** puedes poner un límite que se aplica a todos los modelos con esa variante. El menú distingue los valores de la variante, los heredados del servidor y los que no son aplicables. La variante `none` creada para apagar el razonamiento no lleva presupuesto; un `none` nativo que indique el esfuerzo mínimo sí puede admitirlo.
 
 ### Niveles de reserva
 
@@ -369,17 +369,17 @@ Si un modelo aún no se ha cargado nunca y no hay caché, el plugin no inventa n
 
 Solo se deben declarar niveles que la plantilla acepte. Un nivel no soportado hace que llama.cpp responda con HTTP 500.
 
-Estos niveles también se pueden declarar o ajustar desde `/llamacpp-options`, por modelo y sin editar `opencode.json`.
+Edita estos niveles en **Ajustes avanzados** → **Niveles de reserva**. Los niveles por modelo prevalecen sobre los globales; las variantes detectadas tienen prioridad sobre ambos.
 
 ## Opciones
 
 La tabla de la sección «Instalación desde npm» resume todas las opciones y sus valores por defecto. Todas son opcionales: si se omiten, se aplican esos valores.
 
-`/llamacpp-options` abre un menú en la TUI para ver y cambiar todas las opciones sin editar `opencode.json`.
+`/llamacpp-options` abre un menú en la TUI con **Razonamiento durante la compactación**, **Muestreo por modelo** e **Idioma**. En **Ajustes avanzados** quedan las variantes, los límites de razonamiento y los ajustes de catálogo. **Mostrar variantes de razonamiento** controla el selector y no cambia si el modelo razona.
 
 Si el plugin de servidor aún se está cargando (por ejemplo, justo después de instalarlo o actualizarlo), el menú reintenta durante unos segundos antes de dar error.
 
-Precedencia: configuración global → `opencode.json` del proyecto → overrides guardados por el comando. Los overrides viven en el storage del plugin, no en `opencode.json`, y solo guardan los valores que cambias. «Restablecer valores de opencode.json» borra los overrides de ese proyecto.
+Precedencia: configuración global → `opencode.json` del proyecto → ajustes guardados por el comando. **Restablecer ajustes del proyecto…** pide confirmación antes de borrar los cambios guardados por el plugin, incluidos los perfiles de muestreo.
 
 El menú muestra todos los parámetros con su valor efectivo y su origen (`config`, `modificado` o `por defecto`). Los números se validan antes de enviarse: `refreshIntervalSeconds` acepta `0` o de `30` a `86400`. Los niveles se editan con toggles y un campo para añadir niveles nuevos. En `reasoning.models` se elige primero el modelo y después sus niveles; si los vacías, se recupera el valor de `opencode.json` para ese modelo. En `reasoning.budgets` se elige el nivel y se indican los tokens; dejarlo vacío quita el presupuesto.
 
@@ -389,9 +389,9 @@ Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si falla
 
 «Opciones aplicadas» confirma que el catálogo ya se ha actualizado. Una sesión abierta puede necesitar reseleccionar el modelo o la variante después de desactivar los niveles de razonamiento.
 
-En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_p` y las penalizaciones, por separado para **Con razonamiento** y **Sin razonamiento**. **Con razonamiento** se usa con los niveles de esfuerzo y con la selección predeterminada; **Sin razonamiento** solo se aplica al seleccionar la variante `none`. Ambos perfiles muestran los valores de llama.cpp cuando están disponibles y se guardan por campo: los campos que no edites siguen heredando el servidor. Los valores guardados se envían en las peticiones y prevalecen sobre los del servidor; para volver al valor del servidor, deja el campo vacío. Si un modelo no se ha cargado nunca, el menú avisa y permite configurar ambos perfiles o autocompletar; carga el modelo una vez para leer sus valores del servidor y comprobar si admite `none`.
+En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_p` y las penalizaciones. El **Perfil principal** se usa por defecto y con todas las variantes salvo `none`. **Sin razonamiento** aparece cuando el modelo publica `none` y solo se usa con esa variante. Puedes editar o autocompletar el perfil principal sin cargar antes el modelo. Los valores se guardan por campo; deja un campo vacío para volver al valor del servidor.
 
-**Autocompletar desde Hugging Face** busca la ficha con el identificador del modelo y el nombre del archivo GGUF, sigue la cadena `base_model` hasta la ficha fundacional y muestra una tabla con las fuentes, los valores de ambos modos y los campos que ya están configurados. Puedes aplicar solo los campos nuevos o reemplazar los existentes. Si la ficha no separa los modos pero publica una configuración recomendada única, se aplica a ambos. Si faltan datos, el modelo en uso los extrae de la ficha, de cualquier proveedor, con su variante sin razonamiento o `none` cuando existe. Solo se aceptan valores documentados.
+**Autocompletar desde Hugging Face** busca la ficha por identificador y nombre del archivo GGUF, sigue `base_model` hasta la ficha fundacional y muestra las fuentes, los valores de los perfiles disponibles y los campos ya configurados. Puedes aplicar solo los campos nuevos o reemplazar los que figuran en la recomendación. Si faltan datos, el modelo en uso puede extraerlos de la ficha. Solo se aceptan valores documentados.
 
 `reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
@@ -585,7 +585,7 @@ El paquete npm solo publica `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.md`,
 ## Compatibilidad y limitaciones
 
 - Compatible con OpenCode V2 y la API de plugins `2.3.2`.
-- No analiza plantillas Jinja por su cuenta: delega en `chat_template_caps` de llama.cpp.
+- Usa `chat_template_caps` de llama.cpp y comprueba la plantilla Jinja publicada en busca de controles conocidos.
 - Los niveles de razonamiento dependen de la plantilla. Muchos modelos solo permiten activar o desactivar el pensamiento, no elegir esfuerzo; en esos casos se ofrecen `none/low/medium/high/max` con presupuestos de tokens, igual que la WebUI de llama.cpp.
 - El primer mensaje tras seleccionar un modelo usa el esfuerzo por defecto del servidor; los variants aparecen después de que el modelo se cargue.
 - Un nivel declarado a mano que la plantilla no acepte produce HTTP 500.
@@ -631,15 +631,15 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.3.3` |
+| Version | `1.3.4` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
 
 ### What's new in 1.3.3
 
 - **Per-model sampling**: independent thinking and non-thinking profiles, saved per field, inheriting server values and taking precedence over them.
-- **Autocompletar desde Hugging Face**: searches by model identifier and GGUF filename, follows the base model, and shows sources, values, and already-configured fields before applying or replacing.
-- **Never-loaded models**: a notice to load them once, plus both profiles and autocomplete while waiting.
+- **Autocomplete from Hugging Face**: searches by model identifier and GGUF filename, follows the base model, and shows sources, values, and already-configured fields before applying or replacing.
+- **Never-loaded models**: editing and autocomplete are available for the main profile while `none` support is unknown.
 - `/llamacpp-options` goes back one level with `Esc`, and budgets show their effective value and prefill it.
 - The load bar hides the internal `text_model` stage.
 
@@ -683,6 +683,7 @@ The plugin does not start or manage llama.cpp. It only reads the catalog exposed
 - Avoids mixing inventories from different connections after switching accounts.
 - Shows a TUI notice when `/llamacpp-refresh` runs.
 - Provides `/llamacpp-options` to view and change every option from the TUI, with per-project overrides.
+- Lets you turn off reasoning during native session compaction and use the plugin in English or Spanish.
 - Lets you tune per-model, per-mode sampling and autocomplete it from public Hugging Face model cards.
 - Listens to `GET /models/sse` and shows load or download progress in the TUI.
 
@@ -757,6 +758,8 @@ Full example with every available option:
         "maxOutputTokens": 32000,
         "fallbackContext": 131072,
         "refreshIntervalSeconds": 0,
+        "compaction": { "reasoning": true },
+        "language": "auto",
         "reasoning": {
           "enabled": true,
           "cache": true,
@@ -775,6 +778,8 @@ Full example with every available option:
 | `maxOutputTokens` | `32000` | Output limit requested by OpenCode. It is clamped to the context and to a positive `--n-predict`. It is not a maximum capability detected from the GGUF. |
 | `fallbackContext` | `131072` | Context applied only when the model declares no `--ctx-size`, provides no effective context and declares no `context_length`. `0` disables the fallback. |
 | `refreshIntervalSeconds` | `0` | `0` disables periodic refreshes. A value between `30` and `86400` (24 h) enables periodic queries. |
+| `compaction.reasoning` | `true` | Keeps OpenCode's default compaction behavior. Set to `false` to disable reasoning where the model supports it, or use its lowest verified effort. |
+| `language` | `"auto"` | Use the TUI client's locale, or select `"en"` or `"es"` for the project. Falls back to English. |
 | `reasoning` | see the fields below | Reasoning options group. |
 | `reasoning.enabled` | `true` | Publishes reasoning variants. `false` disables them, but the plugin still reads `/props` for tools and context. |
 | `reasoning.cache` | `true` | Stores levels and capabilities, including tool support, in the plugin's persistent storage. |
@@ -884,7 +889,7 @@ The models will appear in the OpenCode model selector. To force an update after 
 - Each model keeps the configured context or the effective context of the instance.
 - `/llamacpp-refresh` queries `/models?reload=1`, reloads the router sources and updates the catalog.
 - `/llamacpp-options` opens a menu with every option, applies changes immediately and saves them per project.
-- Inside `/llamacpp-options`, **Muestreo por modelo** tunes and autocompletes each sampling profile.
+- Inside `/llamacpp-options`, **Sampling per model** tunes and autocompletes each sampling profile.
 - If the server stops responding temporarily, the last valid inventory for the same connection is kept.
 - If the router returns a valid empty catalog or all its models are skipped, the previous models are removed from the selector.
 - When the account or connection changes, the previous inventory is no longer shown.
@@ -962,7 +967,7 @@ The cache persists across OpenCode restarts. A sleeping model keeps its variants
 
 ### Budgets
 
-Models without levels already use default budgets (`low=512`, `medium=2048`, `high=8192`). You can override them:
+When a template supports a thinking toggle but does not publish effort levels, the plugin provides default budgets (`low=512`, `medium=2048`, `high=8192`). You can override them:
 
 ```jsonc
 "reasoning": {
@@ -976,7 +981,7 @@ Models without levels already use default budgets (`low=512`, `medium=2048`, `hi
 
 `reasoning_effort` is a hint for the Jinja template, not a hard limit. To enforce a limit, use a budget.
 
-You can also adjust them in `/llamacpp-options` → **Budgets per level**. The menu shows each level's effective budget, whether configured or detected in the variants, and prefills it when editing. If the same level has different values across models, it lists them and leaves the field empty; saving applies that value to the level.
+Use `/llamacpp-options` → **Advanced settings** → **Reasoning token limits** to set a limit across models with the same variant. The menu distinguishes variant limits, inherited server limits, and cases where a limit does not apply. A synthetic `none` that turns thinking off has no budget; a native minimum effort named `none` can still accept one.
 
 ### Fallback levels
 
@@ -993,17 +998,17 @@ If a model has never been loaded and there is no cache, the plugin does not inve
 
 Only declare levels that the template accepts. An unsupported level makes llama.cpp respond with HTTP 500.
 
-These levels can also be declared or adjusted from `/llamacpp-options`, per model and without editing `opencode.json`.
+Edit these levels under **Advanced settings** → **Fallback levels**. Per-model fallback levels override global fallback levels; detected variants take precedence over both.
 
 ## Options
 
 The table in "Installing from npm" summarizes every option and its default. All options are optional: when omitted, those values apply.
 
-`/llamacpp-options` opens a TUI menu to view and change every option without editing `opencode.json`.
+`/llamacpp-options` opens a TUI menu with **Reasoning during compaction**, **Sampling per model**, and **Language**. **Advanced settings** contains variant, reasoning limit, and catalog controls. **Show reasoning variants** controls the selector and does not change whether a model reasons.
 
 If the server plugin is still loading (for example, right after installing or updating it), the menu retries for a few seconds before failing.
 
-Precedence: global configuration → project `opencode.json` → overrides saved by the command. Overrides live in the plugin storage, not in `opencode.json`, and only store the values you change. "Reset to opencode.json values" clears the overrides for that project.
+Precedence: global configuration → project `opencode.json` → options saved by the command. **Reset project settings…** asks before clearing the plugin's saved changes for the project, including sampling profiles.
 
 The menu shows all options with their effective value and origin: the project config, a saved override, or the defaults. Numbers are validated before sending: `refreshIntervalSeconds` accepts `0` or `30` to `86400`. Levels are edited with toggles plus a field to add new levels. In `reasoning.models` you pick a model and then its levels; clearing them restores that model's `opencode.json` value. In `reasoning.budgets` you pick a level and enter the tokens; leaving it empty removes the budget.
 
@@ -1011,15 +1016,29 @@ In submenus, `Esc` cancels the current dialog and goes back one level; from the 
 
 While a change is applied, the TUI shows a notice. If saving fails, it reports an error. If saving succeeds but refreshing the router fails, the TUI reports that the catalog update is pending. The next successful refresh applies the saved values; you can trigger it with `/llamacpp-refresh`. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
 
-“Opciones aplicadas” confirms that the catalog has been updated. An open session may need to reselect the model or variant after disabling reasoning levels.
+“Options applied” confirms the change. Catalog-dependent options may require an open session to reselect the model or variant after disabling reasoning levels.
 
-Use **Muestreo por modelo** (per-model sampling) to edit temperature, `top_p`, `top_k`, `min_p`, and penalties independently for **Con razonamiento** and **Sin razonamiento**. **Con razonamiento** applies to effort variants and the default selection; **Sin razonamiento** applies only when the `none` variant is selected. Both profiles show llama.cpp values when available and are saved per field: fields you do not edit keep inheriting the server. Saved values are sent with requests and take precedence over the server; clear a field to return to the server value. When a model has never been loaded, the menu warns you and still lets you configure both profiles or autocomplete; load the model once to read its server values and check whether it supports `none`.
+Use **Sampling per model** to edit temperature, `top_p`, `top_k`, `min_p`, and penalties. The **Main profile** applies by default and with every variant except `none`. **Without reasoning** is shown when the model exposes `none` and applies only with that variant. You can edit or autocomplete the main profile before loading the model. Values are saved per field; clear a field to return to the server value.
 
-**Autocompletar desde Hugging Face** finds the card by model identifier and GGUF filename, follows `base_model` to the foundation card, and shows a table with sources, both modes' values, and which fields are already configured. You can apply only the new fields or replace the existing ones. A card with one recommended configuration and no mode split applies that configuration to both modes. When data is missing, the model in use extracts it from the card, from any provider, using its no-reasoning variant or `none` when available. Only documented values are accepted.
+**Autocomplete from Hugging Face** finds the card by model identifier and GGUF filename, follows `base_model` to the foundation card, and shows sources, suggested values for the available profiles, and which fields are already configured. You can add only new fields or replace the fields covered by the recommendations. When data is missing, the active model can extract it from the card. Only documented values are accepted.
 
 `reasoning: false` is equivalent to `reasoning.enabled: false`: it disables variant publishing, but the plugin still reads `/props` for tools and context.
 
 `fallbackContext` is only used when the server declares no `context_length`. If any model still has less real context, reduce it or declare `--ctx-size` in its preset.
+
+### Reasoning during compaction
+
+Open `/llamacpp-options` → **Reasoning during compaction** to change the setting for future summary requests without restarting OpenCode or reloading a model. The JSON setting belongs under the plugin's `options`. OpenCode's own top-level `compaction` settings still control when summaries run.
+
+Disabled mode applies to manual, automatic, and background compaction requests sent to llama.cpp. The plugin uses each model's discovered template controls: a supported no-thinking setting, a zero budget for a recognized thinking block, or the lowest verified effort. Unknown capabilities and models without reasoning are left alone. If a model has never been loaded, discovery does not load it just to inspect its template.
+
+OpenCode keeps control of model selection. By default compaction uses the session's current model. An explicit `agents.compaction.model` override still takes precedence; requests to other providers are unaffected. Normal prompts and the selected reasoning variant are unchanged.
+
+### Language
+
+**Language** in `/llamacpp-options` accepts **Automatic**, **English** and **Spanish**. In automatic mode, the TUI uses its own client locale, including common regional variants such as `es-MX` and `en-GB`. Unsupported locales and missing translations fall back to English.
+
+The current OpenCode TUI plugin API does not expose a separate OpenCode language preference. Server-only strings, such as the `/connect` form supplied by the plugin and the server command description, use the project's explicit setting or English in automatic mode. A remote server's OS locale does not determine the TUI's language.
 
 ## Model discovery
 
@@ -1161,9 +1180,13 @@ The tests cover:
 - persistent cache for non-resident models;
 - refresh on the first token of a response;
 - RPC/TUI contract for the notice;
+- English and Spanish locale and menu behavior, including the saved language override;
+- outgoing compaction JSON for different model capabilities, including unchanged ordinary requests;
 - registration contract with a simulated OpenCode host.
 
-They do not replace an end-to-end validation in a real OpenCode installation.
+### Compaction E2E test with OpenCode
+
+With the project's dependencies installed and an OpenCode V2 executable available, run `node scripts/e2e-opencode-compaction.mjs`. Set `OPENCODE_EXE` to the executable's path if `opencode` is not directly executable on your system. The test starts isolated OpenCode servers and a loopback HTTP fixture, then checks the actual manual, automatic and background summary requests. It does not need any GGUF files.
 
 ### E2E test against a real router
 
@@ -1209,7 +1232,7 @@ The npm package only publishes `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.m
 ## Compatibility and limitations
 
 - Compatible with OpenCode V2 and the `2.3.2` plugin API.
-- It does not parse Jinja templates itself: it relies on `chat_template_caps` from llama.cpp.
+- It uses llama.cpp's `chat_template_caps` and checks the reported Jinja template for known request controls.
 - Reasoning levels depend on the template. Many models only allow thinking to be enabled or disabled, not effort selection; in those cases `none/low/medium/high/max` are offered with token budgets, like the llama.cpp WebUI.
 - The first message after selecting a model uses the server's default effort; variants appear after the model loads.
 - A manually declared level that the template does not accept produces HTTP 500.

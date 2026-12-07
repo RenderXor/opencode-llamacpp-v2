@@ -21,6 +21,8 @@ const defaults = {
   interval: 0,
   intervalSeconds: 0,
   reasoning,
+  compaction: { reasoning: true },
+  language: 'auto',
   sampling: {},
 };
 
@@ -30,7 +32,7 @@ test('sampling.replace sobrescribe los campos recomendados y conserva el resto',
   const current = editableOptions(pluginOptions(config));
   patchEditable(current, base, { path: 'sampling.replace', key: 'm', value: { thinking: { temperature: 0.5 } } });
   assert.deepEqual(current.sampling, { m: { thinking: { temperature: 0.5, top_k: 20 } } });
-  assert.throws(() => patchEditable(current, base, { path: 'sampling.replace', key: 'm', value: {} }), /no válido/);
+  assert.throws(() => patchEditable(current, base, { path: 'sampling.replace', key: 'm', value: {} }), /Invalid option change/);
 });
 
 test('aplica los valores por defecto si no hay opciones', () => {
@@ -66,12 +68,9 @@ test('las opciones declaradas sobrescriben los valores por defecto', () => {
     fallbackContext: 32768,
   });
   assert.deepEqual(pluginOptions({ maxOutputTokens: 65536, fallbackContext: 32768 }), {
+    ...defaults,
     outputTokens: 65536,
     fallbackContext: 32768,
-    interval: 0,
-    intervalSeconds: 0,
-    reasoning,
-    sampling: {},
   });
 });
 
@@ -84,6 +83,8 @@ test('los valores inválidos vuelven a los valores por defecto', () => {
     maxOutputTokens: 0,
     fallbackContext: -1,
     refreshIntervalSeconds: 29,
+    compaction: { reasoning: 'false' },
+    language: 'fr',
   }), defaults);
   assert.deepEqual(pluginOptions({
     maxOutputTokens: '65536',

@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
 import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
-import { CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL, decodeCache, pruneCache, samplingFingerprint } from './lib/reasoning.js';
+import {
+  CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL,
+  decodeCache, pruneCache, samplingFingerprint, applyCompactionReasoning, compactionReasoning,
+} from './lib/reasoning.js';
 import { parseProgressEvent } from './lib/progress.js';
 import { readSSE } from './lib/sse.js';
 import {
@@ -10,6 +13,7 @@ import {
 } from './lib/options.js';
 import { LlamacppRouter } from './rpc.js';
 import { fetchSamplingRecommendations } from './lib/sampling-recommendations.js';
+import { formatError, MessageError, resolveLocale, translator } from './lib/i18n.js';
 
 const PROVIDER_ID = 'llama.cpp';
 
@@ -67,6 +71,7 @@ async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
           && previous.thinking === fresh.caps.thinking
           && previous.tools === fresh.caps.tools
           && previous.build === fresh.caps.build
+          && JSON.stringify(previous.templateControls) === JSON.stringify(fresh.caps.templateControls)
           && previous.samplingFingerprint === samplingIdentity
           && JSON.stringify(previous.sampling) === JSON.stringify(fresh.sampling)
           && JSON.stringify(previous.levels) === JSON.stringify(fresh.caps.levels)
@@ -98,8 +103,7 @@ async function fetchCatalog(baseURL, apiKey, options, cache, { reload, signal })
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
   if (!response.ok) {
-    const hint = response.status === 404 ? '; el servidor no parece estar en modo router' : '';
-    const error = new Error(`GET /models: HTTP ${response.status}${hint}`);
+    const error = new MessageError(response.status === 404 ? 'httpModelsNotFound' : 'httpModels', { status: response.status });
     error.status = response.status;
     throw error;
   }
@@ -152,7 +156,8 @@ export default Plugin.define({
       try {
         overrides = decodeOverrides(await ctx.storage.get(storageKey));
       } catch (error) {
-        console.warn(`[opencode-llamacpp-v2] No se pudieron leer las opciones guardadas: ${error instanceof Error ? error.message : String(error)}`);
+        const t = translator(resolveLocale(configEditable.language));
+        console.warn(`[opencode-llamacpp-v2] ${t('optionsReadFailed', { detail: formatError(t, error) })}`);
       }
     }
     const state = {
@@ -170,13 +175,16 @@ export default Plugin.define({
     };
     let closing = false;
     const lifecycle = new AbortController();
+    const serverLocale = () => resolveLocale(state.options.language);
+    /** @type {import('./lib/i18n.js').Translate} */
+    const t = (key, values) => translator(serverLocale())(key, values);
 
     if (state.options.reasoning.cache && ctx.storage) {
       try {
         state.cache = decodeCache(await ctx.storage.get(CACHE_KEY));
         state.cacheSignature = JSON.stringify(state.cache);
       } catch (error) {
-        console.warn(`[opencode-llamacpp-v2] No se pudo leer la caché de razonamiento: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[opencode-llamacpp-v2] ${t('capabilityCacheReadFailed', { detail: formatError(t, error) })}`);
       }
     }
 
@@ -186,11 +194,11 @@ export default Plugin.define({
         integrationID: PROVIDER_ID,
         method: {
           type: 'key',
-          label: 'Conectar servidor llama.cpp',
+          label: t('connectLabel'),
           form: [{
             key: 'baseURL',
             type: 'string',
-            title: 'URL del servidor (con /v1 o sin él)',
+            title: t('serverUrl'),
             required: true,
             format: 'uri',
             placeholder: 'http://127.0.0.1:8080/v1',
@@ -208,23 +216,41 @@ export default Plugin.define({
       if (snapshot) editor.add(makeProvider(snapshot));
     });
 
-    const samplingReg = await ctx.session?.hook('http.request', async event => {
-      if (closing || event.kind !== 'primary' || event.model.providerID !== PROVIDER_ID) return;
+    const requestReg = await ctx.session?.hook('http.request', async event => {
+      if (closing || event.model.providerID !== PROVIDER_ID) return;
+      const compacting = event.kind === 'compaction' && !state.options.compaction.reasoning;
+      if (!compacting && event.kind !== 'primary') return;
       const { id, variant } = event.model;
       const sampling = state.options.sampling;
-      if (!Object.hasOwn(sampling, id)) return;
-      const profile = sampling[id][variant === 'none' ? 'noThinking' : 'thinking'];
+      const profile = !compacting && Object.hasOwn(sampling, id)
+        ? sampling[id][variant === 'none' ? 'noThinking' : 'thinking'] : undefined;
+      if (!compacting && !profile) return;
       const snapshot = state.snapshot;
-      if (!profile || !snapshot || event.request.method !== 'POST'
-        || !snapshot.catalog.some(model => model.id === id)) return;
+      if (!snapshot || event.request.method !== 'POST') return;
+      const revision = credentialRevision;
+      const model = snapshot.catalog.find(model => model.id === id);
+      if (!model) return;
       const target = new URL(event.request.url);
       if (target.origin + target.pathname !== `${snapshot.baseURL}/chat/completions`) return;
 
-      const body = await event.request.clone().json().catch(() => null);
+      let body = await event.request.clone().json().catch(() => null);
       if (!body || typeof body !== 'object' || Array.isArray(body) || body.model !== id) return;
+      if (compacting) {
+        let control = model.compactionReasoning;
+        if (control === undefined) {
+          const signal = AbortSignal.any([lifecycle.signal, event.request.signal]);
+          const props = await fetchProps(snapshot.baseURL, snapshot.apiKey, id, signal).catch(() => null);
+          control = compactionReasoning(id, props?.caps, Boolean(model.compatibility));
+        }
+        if (!control || closing || state.options.compaction.reasoning || revision !== credentialRevision) return;
+        body = applyCompactionReasoning(body, control);
+        if (!body) return;
+      } else {
+        body = { ...body, ...profile };
+      }
       const headers = new Headers(event.request.headers);
       headers.delete('content-length');
-      event.request = new Request(event.request, { headers, body: JSON.stringify({ ...body, ...profile }) });
+      event.request = new Request(event.request, { headers, body: JSON.stringify(body) });
     }, { providerID: PROVIDER_ID });
 
     function optionsSnapshot() {
@@ -264,31 +290,44 @@ export default Plugin.define({
     let applyChain = Promise.resolve();
     function queueOptions(work) {
       const next = applyChain.then(() => {
-        if (closing) throw new Error('El plugin de llama.cpp se está cerrando');
+        if (closing) throw new MessageError('closing');
         return work();
       });
       applyChain = next.catch(() => {});
       return next;
     }
 
-    async function saveOptions(editable) {
-      const next = sanitizeEditable(editable, { ...configEditable, sampling: state.options.sampling });
+    async function saveOptions(editable, refreshCatalog = true) {
+      const next = sanitizeEditable(editable, {
+        ...configEditable, sampling: state.options.sampling, compaction: state.options.compaction,
+        language: state.options.language,
+      });
       const patch = overridesFrom(configEditable, editableOptions(pluginOptions(next)));
       if (ctx.storage) await ctx.storage.set(storageKey, encodeOverrides(patch));
+      return applySavedOptions(patch, refreshCatalog);
+    }
+
+    async function applySavedOptions(patch, refreshCatalog) {
+      const previousLanguage = state.options.language;
       state.overrides = patch;
       state.options = pluginOptions(mergeOptions(configOptions, patch));
-      configureTimer();
-      return refreshWithOptions();
+      if (previousLanguage !== state.options.language) {
+        await Promise.allSettled([
+          rpc.events.emit('language', { value: state.options.language }),
+          ctx.command.reload?.(),
+          ctx.integration.reload(),
+        ]);
+      }
+      if (refreshCatalog) configureTimer();
+      return refreshCatalog ? refreshWithOptions() : { snapshot: optionsSnapshot(), application: 'applied' };
     }
 
     async function clearOptions() {
       if (ctx.storage && typeof ctx.storage.remove === 'function') {
         await ctx.storage.remove(storageKey);
       }
-      state.overrides = {};
-      state.options = pluginOptions(configOptions);
-      configureTimer();
-      return refreshWithOptions();
+      const refreshCatalog = Object.keys(state.overrides).some(key => key !== 'compaction' && key !== 'language');
+      return applySavedOptions({}, refreshCatalog);
     }
 
     let lastSelection = null;
@@ -310,7 +349,7 @@ export default Plugin.define({
         }),
         signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(60000)]),
       });
-      if (!response.ok) throw new Error(`El modelo cargado respondi? HTTP ${response.status}`);
+      if (!response.ok) throw new Error(`POST /chat/completions: HTTP ${response.status}`);
       const payload = await response.json();
       return payload?.choices?.[0]?.message?.content ?? '';
     }
@@ -334,7 +373,7 @@ export default Plugin.define({
           const result = await ctx.session.generate({ sessionID: selection.sessionID, prompt });
           return result?.text ?? '';
         }
-        throw new Error('No hay un modelo en uso para analizar la ficha');
+        throw new MessageError('noAnalysisModel');
       };
       try {
         return await generate(target);
@@ -367,40 +406,51 @@ export default Plugin.define({
       return { model: model.id, ask: prompt => askLocal(snapshot, model, prompt) };
     }
 
+    async function withRpcErrors(context, work) {
+      try {
+        return await work();
+      } catch (error) {
+        if (error instanceof MessageError && context?.error) {
+          throw context.error('plugin_error', formatError(t, error), error.data);
+        }
+        throw error;
+      }
+    }
+
     const rpc = await ctx.rpc.register(LlamacppRouter, {
       getOptions: async () => optionsSnapshot(),
-      getSamplingRecommendations: async ({ model, source }) => {
+      getSamplingRecommendations: ({ model, source }, context) => withRpcErrors(context, async () => {
         const aliases = state.snapshot?.catalog.filter(item => item.id === model && item.searchName).map(item => item.searchName);
         return fetchSamplingRecommendations({
           model, source, aliases, request: fetch, signal: lifecycle.signal, assistant: await samplingAssistant(model),
         });
-      },
-      updateOptions: async input => {
+      }),
+      updateOptions: (input, context) => withRpcErrors(context, async () => {
         const next = input?.options;
         if (!next || typeof next !== 'object') return optionsSnapshot();
         return queueOptions(async () => (await saveOptions(next)).snapshot);
-      },
-      resetOptions: () => queueOptions(async () => (await clearOptions()).snapshot),
-      applyOptions: async input => {
+      }),
+      resetOptions: (_, context) => withRpcErrors(context, () => queueOptions(async () => (await clearOptions()).snapshot)),
+      applyOptions: (input, context) => withRpcErrors(context, async () => {
         if (input?.operation === 'reset' && Object.keys(input).length === 1) {
           return queueOptions(clearOptions);
         }
-        if (input?.operation !== 'patch') throw new Error('Operación de opciones no válida');
+        if (input?.operation !== 'patch') throw new MessageError('invalidOperation');
         return queueOptions(() => {
-          if (input.path === 'sampling.import' && !state.snapshot?.catalog.some(model =>
-            model.id === input.key && model.variants.some(variant => variant.id === 'none'))) {
-            throw new Error('El modelo ya no ofrece un perfil sin razonamiento.');
-          }
-          return saveOptions(patchEditable(editableOptions(state.options), configEditable, input, state.overrides));
+          const edited = patchEditable(editableOptions(state.options), configEditable, input, state.overrides);
+          return saveOptions(edited, input.path !== 'compaction.reasoning' && input.path !== 'language');
         });
-      },
+      }),
     });
 
-    async function notify(payload) {
+    /** @param {import('./lib/i18n.js').MessageKey} key @param {import('./lib/i18n.js').Values} values */
+    async function notify(key, values, variant, duration) {
       try {
-        await rpc.events.emit('toast', payload);
+        await rpc.events.emit('toast', {
+          title: 'llama.cpp', message: t(key, values), key, values, variant, duration,
+        });
       } catch (error) {
-        console.warn(`[opencode-llamacpp-v2] No se pudo mostrar el aviso de la TUI: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[opencode-llamacpp-v2] ${t('eventDeliveryFailed', { event: 'toast', detail: formatError(t, error) })}`);
       }
     }
 
@@ -414,7 +464,7 @@ export default Plugin.define({
       try {
         await ctx.storage.set(CACHE_KEY, bounded);
       } catch (error) {
-        console.warn(`[opencode-llamacpp-v2] No se pudo guardar la caché de razonamiento: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[opencode-llamacpp-v2] ${t('capabilityCacheWriteFailed', { detail: formatError(t, error) })}`);
       }
     }
 
@@ -444,7 +494,7 @@ export default Plugin.define({
         error => {
           if (progressEmitError) return;
           progressEmitError = true;
-          console.warn(`[opencode-llamacpp-v2] No se pudo emitir el progreso: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`[opencode-llamacpp-v2] ${t('eventDeliveryFailed', { event: 'progress', detail: formatError(t, error) })}`);
         },
       );
     }
@@ -502,7 +552,7 @@ export default Plugin.define({
               if (controller.signal.aborted || closing) break;
               if (error?.status === 404 || error?.status === 405) {
                 state.progressDisabled = streamKey;
-                console.warn('[opencode-llamacpp-v2] El router no expone /models/sse; la barra de progreso queda desactivada');
+                console.warn(`[opencode-llamacpp-v2] ${t('routerProgressUnavailable')}`);
                 break;
               }
               if (error?.status === 401 || error?.status === 403) break;
@@ -533,7 +583,7 @@ export default Plugin.define({
             await ctx.provider.reload();
           } catch (error) {
             state.signature = null;
-            console.warn(`[opencode-llamacpp-v2] No se pudo restaurar el catálogo anterior: ${error instanceof Error ? error.message : String(error)}`);
+            console.warn(`[opencode-llamacpp-v2] ${t('catalogRestoreFailed', { detail: formatError(t, error) })}`);
           }
         }
       }
@@ -567,13 +617,13 @@ export default Plugin.define({
       if (interrupted) return { status: interrupted };
       if (credential?.type !== 'key') {
         stopProgressStream();
-        throw new Error('La conexión debe usar una API key');
+        throw new MessageError('keyRequired');
       }
       const meta = credential.metadata;
       const urlInput = typeof meta?.baseURL === 'string' ? meta.baseURL : undefined;
       if (!urlInput) {
         stopProgressStream();
-        throw new Error('Esta conexión no tiene URL; reconéctala mediante /connect');
+        throw new MessageError('connectMissingUrl');
       }
       const baseURL = normalizeBaseURL(urlInput);
 
@@ -587,7 +637,7 @@ export default Plugin.define({
         if (server) {
           state.server = server;
           if (server.autoload === false) {
-            console.info('[opencode-llamacpp-v2] El router no carga modelos automáticamente (--no-models-autoload)');
+            console.info(`[opencode-llamacpp-v2] ${t('routerAutoloadDisabled')}`);
           }
         }
       }
@@ -606,7 +656,7 @@ export default Plugin.define({
           try {
             await ctx.integration.connection.status({
               integrationID: PROVIDER_ID, connection,
-              status: { status: 'needs_auth', message: 'API key rechazada por llama.cpp' },
+              status: { status: 'needs_auth', message: t('keyRejected') },
             });
           } catch { /* Connection status is optional for the catalog. */ }
         }
@@ -635,8 +685,8 @@ export default Plugin.define({
           integrationID: PROVIDER_ID, connection, status: undefined,
         });
       } catch { /* Not fatal for catalog updates. */ }
-      const capacity = state.server?.maxInstances ? `; máx ${state.server.maxInstances} simultáneos` : '';
-      console.info(`[opencode-llamacpp-v2] ${models.length} modelos registrados; ${skipped.length} omitidos${capacity}`);
+      const capacity = state.server?.maxInstances ? t('routerCapacity', { count: state.server.maxInstances }) : '';
+      console.info(`[opencode-llamacpp-v2] ${t('catalogRegistered', { count: models.length, skipped: skipped.length, capacity })}`);
       for (const message of skipped) console.warn(`[opencode-llamacpp-v2] ${message}`);
       return { status: 'ok', models: models.length, skipped: skipped.length };
     }
@@ -650,7 +700,7 @@ export default Plugin.define({
         try {
           batch.resolve(await refresh({ reload: batch.reload, revision: credentialRevision }));
         } catch (error) {
-          console.warn(`[opencode-llamacpp-v2] Error de actualización: ${error instanceof Error ? error.message : String(error)}`);
+          console.warn(`[opencode-llamacpp-v2] ${t('refreshError', { detail: formatError(t, error) })}`);
           batch.reject(error);
         }
       }
@@ -669,34 +719,22 @@ export default Plugin.define({
     const commandReg = await ctx.command.transform(editor => {
       editor.add({
         name: 'llamacpp-refresh',
-        description: 'Actualizar modelos y contextos del servidor llama.cpp',
+        description: t('refreshDescription'),
         execute: async () => {
           try {
             const result = await scheduleRefresh({ reload: true });
             if (result?.status === 'no-connection') {
-              await notify({
-                title: 'llama.cpp',
-                message: 'No hay una conexión activa; usa /connect → llama.cpp',
-                variant: 'warning',
-                duration: 5000,
-              });
+              await notify('noConnection', {}, 'warning', 5000);
               return;
             }
             if (result?.status !== 'ok') return;
-            const detail = result.skipped ? `; ${result.skipped} omitidos` : result.models === 0 ? '; inventario vacío' : '';
-            await notify({
-              title: 'llama.cpp',
-              message: `Catálogo actualizado: ${result.models} modelos${detail}`,
-              variant: result.skipped ? 'warning' : 'success',
-              duration: 4000,
-            });
+            const key = result.skipped
+              ? (result.models === 1 ? 'catalogOneWithSkipped' : 'catalogWithSkipped')
+              : result.models === 0 ? 'catalogEmpty' : result.models === 1 ? 'catalogOneModel' : 'catalogUpdated';
+            await notify(key, { count: result.models, skipped: result.skipped }, result.skipped ? 'warning' : 'success', 4000);
           } catch (error) {
-            await notify({
-              title: 'llama.cpp',
-              message: `Error al actualizar: ${error instanceof Error ? error.message : String(error)}`,
-              variant: 'error',
-              duration: 6000,
-            });
+            if (error instanceof MessageError) await notify(error.data.key, error.data.values, 'error', 6000);
+            else await notify('refreshError', { detail: formatError(t, error) }, 'error', 6000);
           }
         },
       });
@@ -757,7 +795,7 @@ export default Plugin.define({
         }
       } catch (error) {
         if (!lifecycle.signal.aborted)
-          console.warn(`[opencode-llamacpp-v2] Suscripción a eventos: ${String(error)}`);
+          console.warn(`[opencode-llamacpp-v2] ${t('eventSubscriptionFailed', { detail: formatError(t, error) })}`);
       }
     })();
 
@@ -772,7 +810,7 @@ export default Plugin.define({
       stopProgressStream();
       lifecycle.abort();
       configureTimer();
-      await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose(), samplingReg?.dispose()]);
+      await Promise.allSettled([integrationReg.dispose(), providerReg.dispose(), commandReg.dispose(), rpc.dispose(), requestReg?.dispose()]);
     };
   },
 });

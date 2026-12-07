@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { optionsKey } from '../lib/options.js';
@@ -225,7 +226,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     assert.equal(storage.sets,1,'unchanged capabilities must not rewrite the cache');
     assert.equal(toastEvents().length,1);
     assert.equal(toastEvents()[0].data.variant,'success');
-    assert.match(toastEvents()[0].data.message,/2 modelos/);
+    assert.equal(toastEvents()[0].data.message, 'Catalog updated: 2 models');
 
     // Same connection and catalog, but a rotated key must update the provider.
     credential.key='rotated-secret';
@@ -316,7 +317,7 @@ const routerReply = (...ids) => ({
   json: async () => ({ data: ids.map(id => ({ id, status: { value: 'unloaded', args: ['-c', '4096'] } })) }),
 });
 
-async function withRouterHost(run, { sse = false } = {}) {
+async function withRouterHost(run, { sse = false, baseURL, storage = new Map() } = {}) {
   const source = (await readFile(join(root, 'index.js'), 'utf8'))
     .replace("'@opencode/plugin'", "'./test/mock-opencode.js'")
     .replace("'./rpc.js'", "'./test/mock-rpc.js'")
@@ -325,7 +326,7 @@ async function withRouterHost(run, { sse = false } = {}) {
   const originalFetch = globalThis.fetch;
   const host = {
     account: 'a', key: 'original', requests: [], publications: [], notices: [],
-    list: async () => routerReply('a-model'), storage: new Map(),
+    list: async () => routerReply('a-model'), storage,
   };
   const events = [];
   let wake;
@@ -352,7 +353,7 @@ async function withRouterHost(run, { sse = false } = {}) {
       reload: async () => {},
       connection: {
         active: async () => ({ type: 'credential', id: host.account }),
-        resolve: async ({ id }) => ({ type: 'key', key: host.key, metadata: { baseURL: `http://${id}.invalid` } }),
+        resolve: async ({ id }) => ({ type: 'key', key: host.key, metadata: { baseURL: baseURL ?? `http://${id}.invalid` } }),
         status: async () => {},
       },
     },
@@ -370,8 +371,11 @@ async function withRouterHost(run, { sse = false } = {}) {
         await host.afterPublication?.();
       },
     },
-    session: { hook: async (name, callback) => {
-      if (name === 'http.request') host.requestHook = callback;
+    session: { hook: async (name, callback, options) => {
+      if (name === 'http.request') {
+        assert.deepEqual(options, { providerID: 'llama.cpp' });
+        host.requestHook = callback;
+      }
       return registration;
     } },
     command: { transform: async callback => {
@@ -429,11 +433,188 @@ async function withRouterHost(run, { sse = false } = {}) {
   }
 }
 
+test('only llama.cpp compaction changes its actual outgoing HTTP payload', async t => {
+  const outgoing = [];
+  const send = globalThis.fetch;
+  const server = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    outgoing.push({ body: text, header: req.headers['x-keep'] });
+    res.end('ok');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const baseURL = `http://127.0.0.1:${server.address().port}`;
+  const storage = new Map([[optionsKey(undefined), { version: 1, values: { fallbackContext: 4096 } }]]);
+  const models = {
+    toggle: ['{% if enable_thinking is false %}<think></think>{% endif %}', []],
+    alias: ["{% if not thinking is defined %}{% set thinking = enable_thinking %}{% endif %}{% if thinking %}<think>{% endif %}", ['max']],
+    native: ["{% if reasoning_effort == 'none' %}Direct answer{% endif %}", ['medium', 'none', 'low']],
+    effort: ["{% if reasoning_effort == 'low' %}<ifm|think_faster>{% endif %}", ['high', 'low', 'minimal']],
+    harmony: ['{{ "Reasoning: " + reasoning_effort }}<|channel|>analysis<|message|>', ['none', 'minimal', 'high', 'low']],
+    budget: ["{% if '</think>' in content %}{% endif %}{% if add_generation_prompt %}{{ '<｜Assistant｜><think>\\n' }}{% endif %}", []],
+    plain: ['{{ messages }}', []],
+    uncached: ['{% if not enable_thinking %}<think></think>{% endif %}', []],
+    unavailable: ['', []],
+  };
+  const original = {
+    reasoning_effort: 'high',
+    chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'high', custom: 'leave' },
+    thinking_budget_tokens: 3000,
+    reasoning_budget_message: 'inherited',
+    temperature: 0.6,
+    messages: [{ role: 'user', content: 'Please summarize.' }],
+  };
+  const post = async (host, id, { kind = 'compaction', providerID = 'llama.cpp', sessionID = 'manual', raw } = {}) => {
+    const text = raw ?? JSON.stringify({ model: id, ...original }, null, 2);
+    const event = {
+      kind, sessionID, agent: 'build', model: { providerID, id, variant: 'high' },
+      request: new Request(`${baseURL}/v1/chat/completions?trace=keep`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text), 'x-keep': 'yes' },
+        body: text,
+      }),
+    };
+    const current = event.request;
+    await host.requestHook(event);
+    assert.deepEqual(event.model, { providerID, id, variant: 'high' });
+    assert.equal(event.request.url, current.url);
+    const response = await send(event.request);
+    await response.text();
+    assert.equal(outgoing.at(-1).header, 'yes');
+    return { changed: event.request !== current, body: outgoing.at(-1).body };
+  };
+  const configureRouter = async host => {
+    host.list = async url => {
+      if (url.pathname !== '/props') {
+        return { ok: true, json: async () => ({
+          data: Object.keys(models).map(id => ({
+            id, status: { value: ['uncached', 'unavailable'].includes(id) ? 'unloaded' : 'loaded', args: ['-c', '4096'] },
+          })),
+        }) };
+      }
+      const id = url.searchParams.get('model');
+      assert.equal(url.searchParams.get('autoload'), 'false');
+      if (id === 'unavailable') return { ok: false, status: 404 };
+      const [chat_template, levels] = models[id];
+      return { ok: true, json: async () => ({
+        chat_template,
+        chat_template_caps: {
+          supports_reasoning_effort: levels.length > 0,
+          reasoning_effort_levels: levels,
+          reasoning_effort_rejected: id === 'effort' ? ['minimal'] : [],
+        },
+      }) };
+    };
+    await host.refresh();
+  };
+
+  await withRouterHost(async host => {
+    await configureRouter(host);
+    assert.deepEqual(await post(host, 'native'), {
+      changed: false, body: JSON.stringify({ model: 'native', ...original }, null, 2),
+    });
+    const publications = host.publications.length;
+    const updated = await host.rpc.applyOptions({ operation: 'patch', path: 'compaction.reasoning', value: false });
+    assert.equal(updated.application, 'applied');
+    assert.equal(host.publications.length, publications);
+    assert.deepEqual(storage.get(optionsKey(undefined)), { version: 1, values: {
+      compaction: { reasoning: false }, fallbackContext: 4096,
+    } });
+
+    for (const [id, sessionID, effort, thinking] of [
+      ['toggle', 'manual', 'none', false],
+      ['alias', 'manual', 'none', false],
+      ['native', 'automatic', 'none', false],
+      ['effort', 'background', 'low', true],
+      ['harmony', 'manual', 'low', true],
+      ['uncached', 'background', 'none', false],
+    ]) {
+      const withAlias = id === 'alias';
+      const result = await post(host, id, {
+        sessionID,
+        ...(withAlias ? { raw: JSON.stringify({
+          model: id, ...original, chat_template_kwargs: { ...original.chat_template_kwargs, thinking: true },
+        }) } : {}),
+      });
+      assert.equal(result.changed, true, id);
+      const expected = { model: id, ...original, chat_template_kwargs: { enable_thinking: thinking, custom: 'leave' } };
+      expected.reasoning_effort = effort;
+      if (withAlias) expected.chat_template_kwargs.thinking = false;
+      assert.deepEqual(JSON.parse(result.body), expected, id);
+    }
+
+    const budget = JSON.parse((await post(host, 'budget')).body);
+    assert.equal(budget.reasoning_budget_tokens, 0);
+    assert.equal(budget.reasoning_budget_message, '');
+    assert.equal(Object.hasOwn(budget, 'thinking_budget_tokens'), false);
+    const malformed = '{ not JSON';
+    assert.deepEqual(await post(host, 'native', { raw: malformed }), { changed: false, body: malformed });
+    for (const [id, options] of [
+      ['plain', {}], ['unavailable', {}], ['native', { providerID: 'other' }],
+      ...['primary', 'title', 'generate'].map(kind => ['native', { kind }]),
+    ]) {
+      assert.deepEqual(await post(host, id, options), {
+        changed: false, body: JSON.stringify({ model: id, ...original }, null, 2),
+      });
+    }
+    await host.rpc.applyOptions({ operation: 'patch', path: 'reasoning.enabled', value: false });
+    assert.deepEqual(host.publications.at(-1).models.find(model => model.id === 'native').variants, []);
+    assert.equal(JSON.parse((await post(host, 'native')).body).reasoning_effort, 'none');
+  }, { baseURL, storage });
+
+  await withRouterHost(async host => {
+    await configureRouter(host);
+    assert.equal(JSON.parse((await post(host, 'native')).body).reasoning_effort, 'none');
+    await host.rpc.applyOptions({ operation: 'reset' });
+    assert.equal((await post(host, 'native')).changed, false);
+  }, { baseURL, storage });
+});
+
+test('language changes are persisted, delivered to clients and restored after reactivation', async () => {
+  const storage = new Map();
+  await withRouterHost(async host => {
+    const changed = await host.rpc.applyOptions({ operation: 'patch', path: 'language', value: 'es' });
+    assert.equal(changed.application, 'applied');
+    assert.deepEqual(host.notices.at(-1), { name: 'language', data: { value: 'es' } });
+    assert.deepEqual(storage.get(optionsKey(undefined)), { version: 1, values: { language: 'es' } });
+    const { compaction, language, ...legacyOptions } = changed.snapshot.effective;
+    await host.rpc.updateOptions({ options: legacyOptions });
+    assert.equal((await host.rpc.getOptions({})).effective.language, 'es');
+  }, { storage });
+
+  await withRouterHost(async host => {
+    await host.refresh();
+    assert.equal(host.notices.at(-1).data.message, 'Catálogo actualizado: 1 modelo');
+    assert.equal(host.notices.at(-1).data.key, 'catalogOneModel');
+    await host.rpc.resetOptions({});
+    assert.deepEqual(host.notices.at(-1), { name: 'language', data: { value: 'auto' } });
+    assert.equal(storage.has(optionsKey(undefined)), false);
+  }, { storage });
+});
+
 test('omite searchName cuando el modelo no declara una ruta de archivo', async () => {
   await withRouterHost(async host => {
     const snapshot = await host.rpc.getOptions();
     const model = snapshot.samplingModels.find(item => item.id === 'a-model');
     assert.equal(Object.hasOwn(model, 'searchName'), false);
+  });
+});
+
+test('importing the main profile works without none and preserves saved settings', async () => {
+  await withRouterHost(async host => {
+    const model = 'a-model';
+    const patch = (path, value) => host.rpc.applyOptions({ operation: 'patch', path, key: model, value });
+    const sample = (mode, field, value) => patch('sampling', { mode, field, value });
+    const initial = await host.rpc.getOptions();
+    assert.equal(initial.samplingModels.find(entry => entry.id === model).hasNone, false);
+    await sample('thinking', 'temperature', 0.6);
+    await sample('noThinking', 'temperature', 0.4);
+    const result = await patch('sampling.import', { thinking: { temperature: 1, top_k: 40 } });
+    assert.deepEqual(result.snapshot.effective.sampling[model], {
+      thinking: { temperature: 0.6, top_k: 40 }, noThinking: { temperature: 0.4 },
+    });
+    const saved = host.storage.get(optionsKey(undefined));
+    assert.deepEqual(saved.values.sampling[model], result.snapshot.effective.sampling[model]);
   });
 });
 
@@ -489,7 +670,7 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
     assert.deepEqual(await body('none', { url: 'http://a.invalid/v1/chat/completions?trace=test' }), { ...none, top_p: 0.8 });
     assert.deepEqual(await body(undefined, { providerID: 'other' }), original);
     assert.deepEqual(await body(undefined, { url: 'http://b.invalid/v1/chat/completions' }), original);
-    await assert.rejects(save('noThinking', 'top_p', 1.1), /no válido/);
+    await assert.rejects(save('noThinking', 'top_p', 1.1), /Invalid option change/);
 
     const updated = await host.rpc.getOptions();
     assert.deepEqual(updated.overrides.sampling, {
@@ -702,7 +883,7 @@ test('publica cero modelos cuando el inventario es válido pero está vacío o f
     host.list = () => routerReply();
     await host.refresh();
     assert.deepEqual(host.publications.at(-1)?.models ?? [], []);
-    assert.match(host.notices.at(-1).data.message, /0 modelos/);
+    assert.match(host.notices.at(-1).data.message, /0 models/);
 
     host.list = () => routerReply('other-model');
     await host.refresh();
@@ -833,7 +1014,7 @@ test('un parche inválido o un fallo de almacenamiento no cambia las opciones', 
       { path: 'maxOutputTokens', value: '1024' },
       { path: 'fallbackContext', value: 1024, key: 'wrong' },
       { path: 'reasoning.budgets', value: 1024 },
-    ]) await assert.rejects(host.rpc.applyOptions({ operation: 'patch', ...patch }), /opción/i);
+    ]) await assert.rejects(host.rpc.applyOptions({ operation: 'patch', ...patch }), /Invalid option change/);
     host.failStorage = true;
     await assert.rejects(host.rpc.applyOptions({ operation: 'patch', path: 'maxOutputTokens', value: 777 }), /Disco/);
     assert.equal(host.storage.has(optionsKey(undefined)), false);

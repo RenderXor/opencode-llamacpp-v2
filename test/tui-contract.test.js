@@ -41,6 +41,7 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     let serverUnsubscribed=false;
     let connectedHandler;
     const context={
+      options: { language: 'es' },
       client:{rpc:definition=>{
         assert.equal(definition.id,'opencode-llamacpp-v2');
         rpcCalls++;
@@ -101,6 +102,9 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.equal(toasts[1].variant,'info');
     assert.equal('duration' in toasts[1],false);
 
+    listeners.get('toast')[0]({data:{message:'Catalog updated: 2 models', key:'catalogUpdated', values:{ count:2 }}});
+    assert.equal(toasts.at(-1).message, 'Catálogo actualizado: 2 modelos');
+
     listeners.get('progress')[0]({data:{
       model:'qwen3.5-4b-mtp',
       status:'loading',
@@ -147,8 +151,12 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.equal(listeners.get('progress').length,1);
 
     listeners.get('toast')[0]({data:{message:'Tras reconectar',variant:'warning'}});
-    assert.equal(toasts[2].message,'Tras reconectar');
-    assert.equal(toasts[2].variant,'warning');
+    assert.equal(toasts.at(-1).message,'Tras reconectar');
+    assert.equal(toasts.at(-1).variant,'warning');
+    listeners.get('language')[0]({ data: { value: 'en' } });
+    listeners.get('toast')[0]({ data: { message: 'Fallback', key: 'noConnection' } });
+    assert.match(toasts.at(-1).message, /^No active connection/);
+    listeners.get('language')[0]({ data: { value: 'es' } });
 
     assert.equal(layers.length,1);
     const command=layers[0].commands[0];
@@ -161,16 +169,20 @@ test('TUI registration contract shows toasts and progress and resubscribes after
       model: {
         sync: async () => {},
         list: () => [
-          { id: 'test', providerID: 'llama.cpp', variants: [{ id: 'low', body: { reasoning_budget_tokens: 512 } }, { id: 'medium' }] },
+          { id: 'test', providerID: 'llama.cpp', variants: [
+            { id: 'low', body: { reasoning_budget_tokens: 512 } }, { id: 'medium' },
+            { id: 'none', body: { chat_template_kwargs: { enable_thinking: false } } },
+          ] },
           { id: 'external', providerID: 'other', variants: [{ id: 'other-private-level' }] },
         ],
       },
     };
-    const choices=['reasoning.budgets','low',undefined];
+    const choices=['advanced','reasoning.budgets','low',undefined];
     context.ui.dialog.select=async dialog=>{
-       if(dialog.title==='Presupuestos por nivel') {
-         assert.deepEqual(dialog.options.map(option=>option.value),['low','medium']);
-         assert.equal(dialog.options[0].description, '512 tokens · por defecto');
+       if(dialog.title==='Límites de tokens de razonamiento') {
+         assert.deepEqual(dialog.options.map(option=>option.value),['low','medium','none']);
+         assert.equal(dialog.options[0].description, '512 tokens · por defecto · 1 modelo');
+         assert.equal(dialog.options[2].disabled,true);
       }
       return choices.shift();
     };
@@ -180,7 +192,7 @@ test('TUI registration contract shows toasts and progress and resubscribes after
       return '1024';
     };
     await command.run();
-    assert.equal(getOptionsCalls,1);
+    assert.equal(getOptionsCalls,3);
     assert.deepEqual(changes,[{operation:'patch',path:'reasoning.budgets',key:'low',value:1024}]);
 
     cleanup();
@@ -188,6 +200,7 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     assert.equal(serverUnsubscribed,true);
     assert.equal(listeners.get('toast').length,0);
     assert.equal(listeners.get('progress').length,0);
+    assert.equal(listeners.get('language').length,0);
     assert.equal(slots.length,0);
   } finally {
     if(!cleaned && cleanup){ try { cleanup(); } catch { /* best effort */ } }

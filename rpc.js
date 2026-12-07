@@ -1,7 +1,16 @@
 import { Rpc } from '@opencode/plugin/rpc';
 import { SAMPLING_FIELDS, SAMPLING_MODES } from './lib/sampling.js';
+import { LANGUAGES, translator } from './lib/i18n.js';
 
 const EMPTY = { type: 'object', additionalProperties: false };
+const LANGUAGE = { type: 'string', enum: ['auto', ...LANGUAGES] };
+const MESSAGE_PROPERTIES = {
+  key: { type: 'string' },
+  values: { type: 'object', additionalProperties: { anyOf: [{ type: 'number' }, { type: 'string' }] } },
+};
+const MESSAGE_ERRORS = {
+  plugin_error: { type: 'object', properties: MESSAGE_PROPERTIES, required: ['key', 'values'], additionalProperties: false },
+};
 const LEVELS = { type: 'array', items: { type: 'string' } };
 const MODELS = { type: 'object', additionalProperties: LEVELS };
 const BUDGETS = { type: 'object', additionalProperties: { type: 'number' } };
@@ -38,6 +47,12 @@ const EDITABLE_PROPERTIES = {
   fallbackContext: { type: 'number' },
   refreshIntervalSeconds: { type: 'number' },
   reasoning: REASONING,
+  language: LANGUAGE,
+  compaction: {
+    type: 'object',
+    properties: { reasoning: { type: 'boolean' } },
+    additionalProperties: false,
+  },
   sampling: SAMPLING,
 };
 const EDITABLE_FULL = {
@@ -95,7 +110,7 @@ const OPTION_EDIT = {
           return { value: input };
         }
       }
-      return { issues: [{ message: 'Operación de opciones no válida' }] };
+      return { issues: [{ message: translator('en')('invalidOperation') }] };
     },
   },
 };
@@ -105,6 +120,7 @@ export const LlamacppRouter = Rpc.define({
   methods: {
     getOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
     getSamplingRecommendations: {
+      errors: MESSAGE_ERRORS,
       input: {
         type: 'object',
         properties: { model: { type: 'string' }, source: { type: 'string' } },
@@ -133,6 +149,7 @@ export const LlamacppRouter = Rpc.define({
       },
     },
     updateOptions: {
+      errors: MESSAGE_ERRORS,
       input: {
         type: 'object',
         properties: { options: EDITABLE_FULL },
@@ -141,8 +158,9 @@ export const LlamacppRouter = Rpc.define({
       },
       output: OPTIONS_SNAPSHOT,
     },
-    resetOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT },
+    resetOptions: { input: EMPTY, output: OPTIONS_SNAPSHOT, errors: MESSAGE_ERRORS },
     applyOptions: {
+      errors: MESSAGE_ERRORS,
       input: OPTION_EDIT,
       output: {
         type: 'object',
@@ -156,10 +174,16 @@ export const LlamacppRouter = Rpc.define({
     },
   },
   events: {
+    language: {
+      schema: {
+        type: 'object', properties: { value: LANGUAGE }, required: ['value'], additionalProperties: false,
+      },
+    },
     toast: {
       schema: {
         type: 'object',
         properties: {
+          ...MESSAGE_PROPERTIES,
           title: { type: 'string' },
           message: { type: 'string' },
           variant: { type: 'string', enum: ['info', 'success', 'warning', 'error'] },
