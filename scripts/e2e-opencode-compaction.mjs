@@ -176,6 +176,17 @@ async function run(routerURL, background, strataMode = false) {
       assert.deepEqual((await client.session.get({ sessionID })).model, model('effort-only'));
       console.log('Manual compaction and unchanged selected variant checked');
     }
+    if (strata) {
+      assert.equal((await getOptions()).samplingModels.find(entry => entry.id === 'switchable')?.name, 'switchable (strata)');
+      const patchStrata = value => rpc.applyOptions({ operation: 'patch', path: 'strataEnabled', value }, options);
+      const disabled = await patchStrata(false);
+      assert.equal(disabled.snapshot.effective.strataEnabled, false);
+      assert.deepEqual(disabled.snapshot.samplingModels, []);
+      const enabled = await patchStrata(true);
+      assert.equal(enabled.snapshot.effective.strataEnabled, true);
+      assert.equal(enabled.snapshot.samplingModels.length, 2);
+      console.log('Strata labels and compatibility toggle checked');
+    }
   } catch (error) {
     console.error(output.trim());
     throw error;

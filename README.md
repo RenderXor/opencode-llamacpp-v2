@@ -272,6 +272,7 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 - Si el router devuelve un catálogo válido vacío o todos sus modelos se omiten, se retiran los modelos anteriores del selector.
 - Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
 - Al sustituir un servidor por otro en el mismo puerto, ejecuta `/llamacpp-refresh`. Si una sesión tenía seleccionado un modelo que ya no existe, selecciona otro manualmente.
+- Los modelos de Strata llevan el sufijo `(strata)` en el selector. Puedes ocultarlos en `/llamacpp-options` → **Ajustes avanzados** → **Compatibilidad con Strata**. El ajuste está activado por defecto y se guarda por proyecto.
 
 ## Progreso de carga
 
@@ -910,6 +911,7 @@ The models will appear in the OpenCode model selector. To force an update after 
 - If the router returns a valid empty catalog or all its models are skipped, the previous models are removed from the selector.
 - When the account or connection changes, the previous inventory is no longer shown.
 - After replacing one server with the other on the same port, run `/llamacpp-refresh`. If a session had selected a model that no longer exists, select another model manually.
+- Strata models have a `(strata)` suffix in the selector. To hide them, go to `/llamacpp-options` → **Advanced settings** → **Strata compatibility**. The setting is on by default and is saved per project.
 
 ## Load progress
 

@@ -447,11 +447,13 @@ test('cambia de router a Strata y vuelve usando la misma conexión', async () =>
     host.kind = 'strata';
     await host.refresh();
     assert.equal(host.publications.at(-1).models[0].id,'shared');
+    assert.equal(host.publications.at(-1).models[0].name,'shared (strata)');
     assert.equal(host.publications.at(-1).models[0].limit.context,262144);
     assert.deepEqual(host.publications.at(-1).models[0].variants.map(v=>v.id),['none','low','medium','high']);
     host.kind = 'llamacpp';
     await host.refresh();
     assert.equal(host.publications.at(-1).models[0].id,'a-model');
+    assert.equal(host.publications.at(-1).models[0].name,'a-model');
   }, {configure: host => {
     host.kind = 'llamacpp';
     host.list = async url => {
@@ -460,6 +462,35 @@ test('cambia de router a Strata y vuelve usando la misma conexión', async () =>
       return routerReply('a-model');
     };
   }});
+});
+
+test('desactivar Strata retira su catálogo sin depender del servidor y persiste entre arranques', async () => {
+  const storage = new Map();
+  const configure = host => {
+    host.kind = 'strata';
+    host.list = async url => url.pathname === '/v1/models'
+      ? { ok:true, json:async () => ({ data:[{ id:'shared', context_length:8192 }] }) }
+      : { ok:false, status:503 };
+  };
+  await withRouterHost(async host => {
+    assert.equal((await host.rpc.getOptions()).effective.strataEnabled, true);
+    host.probeStatus = 503;
+    await host.rpc.applyOptions({ operation:'patch', path:'strataEnabled', value:false });
+    assert.equal(host.publications.at(-1), undefined);
+    assert.deepEqual((await host.rpc.getOptions()).samplingModels, []);
+    host.kind = 'llamacpp';
+    host.probeStatus = undefined;
+    host.list = async () => routerReply('router-model');
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id, 'router-model');
+  }, { storage, configure });
+  await withRouterHost(async host => {
+    assert.equal((await host.rpc.getOptions()).effective.strataEnabled, false);
+    assert.equal(host.requests.some(url => url.pathname === '/v1/models'), false);
+    const restored = await host.rpc.applyOptions({ operation:'patch', path:'strataEnabled', value:true });
+    assert.equal(restored.application, 'applied');
+    assert.equal(host.publications.at(-1).models[0].id, 'shared');
+  }, { storage, configure });
 });
 
 test('retira el catálogo antiguo si el nuevo servidor está identificado pero falla', async () => {

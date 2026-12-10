@@ -95,6 +95,15 @@ test('the compaction toggle and existing options use the client language', async
   }
 });
 
+test('Ajustes avanzados permite desactivar la compatibilidad con Strata', async () => {
+  const snapshot = baseSnapshot();
+  snapshot.effective.strataEnabled = true;
+  const h = harness(['advanced', 'strataEnabled', false, undefined, undefined], { snapshot });
+  await menu(h);
+  assert.ok(h.dialog.calls[1].options.options.some(item => item.title === 'Compatibilidad con Strata'));
+  assert.deepEqual(h.updates, [{ operation: 'patch', path: 'strataEnabled', value: false }]);
+});
+
 test('avanzados agrupa los niveles de reserva y Esc vuelve una pantalla cada vez', async () => {
   const h = harness(['advanced', 'fallback', undefined, undefined, undefined]);
   await menu(h);
@@ -103,7 +112,7 @@ test('avanzados agrupa los niveles de reserva y Esc vuelve una pantalla cada vez
   ]);
   const [, advanced, fallback] = h.dialog.calls.map(call => call.options.options);
   assert.deepEqual(advanced.map(option => option.value), [
-    'reasoning.enabled', 'reasoning.budgets', 'fallback', 'maxOutputTokens', 'fallbackContext',
+    'strataEnabled', 'reasoning.enabled', 'reasoning.budgets', 'fallback', 'maxOutputTokens', 'fallbackContext',
     'refreshIntervalSeconds', 'reasoning.cache',
   ]);
   assert.deepEqual(fallback.map(option => option.value), ['reasoning.levels', 'reasoning.models']);

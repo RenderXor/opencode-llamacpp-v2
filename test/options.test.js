@@ -22,6 +22,7 @@ const defaults = {
   intervalSeconds: 0,
   reasoning,
   compaction: { reasoning: true },
+  strataEnabled: true,
   language: 'auto',
   sampling: {},
 };
@@ -84,6 +85,7 @@ test('los valores inválidos vuelven a los valores por defecto', () => {
     fallbackContext: -1,
     refreshIntervalSeconds: 29,
     compaction: { reasoning: 'false' },
+    strataEnabled: 'false',
     language: 'fr',
   }), defaults);
   assert.deepEqual(pluginOptions({

@@ -47,6 +47,7 @@ const EDITABLE_PROPERTIES = {
   fallbackContext: { type: 'number' },
   refreshIntervalSeconds: { type: 'number' },
   reasoning: REASONING,
+  strataEnabled: { type: 'boolean' },
   language: LANGUAGE,
   compaction: {
     type: 'object',

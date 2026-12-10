@@ -241,7 +241,9 @@ export default Plugin.define({
       if (closing) return;
       const snapshot = candidate?.revision === credentialRevision ? candidate.snapshot : state.snapshot;
       // Isolated account-specific source: OpenCode hides it after a connection switch.
-      if (snapshot) editor.add(makeProvider(snapshot));
+      if (snapshot && (snapshot.kind !== 'strata' || state.options.strataEnabled)) {
+        editor.add(makeProvider(snapshot));
+      }
     });
 
     const requestReg = await ctx.session?.hook('http.request', async event => {
@@ -328,7 +330,7 @@ export default Plugin.define({
     async function saveOptions(editable, refreshCatalog = true) {
       const next = sanitizeEditable(editable, {
         ...configEditable, sampling: state.options.sampling, compaction: state.options.compaction,
-        language: state.options.language,
+        language: state.options.language, strataEnabled: state.options.strataEnabled,
       });
       const patch = overridesFrom(configEditable, editableOptions(pluginOptions(next)));
       if (ctx.storage) await ctx.storage.set(storageKey, encodeOverrides(patch));
@@ -339,6 +341,12 @@ export default Plugin.define({
       const previousLanguage = state.options.language;
       state.overrides = patch;
       state.options = pluginOptions(mergeOptions(configOptions, patch));
+      if (!state.options.strataEnabled && state.snapshot?.kind === 'strata') {
+        state.snapshot = null;
+        state.signature = null;
+        state.captured.clear();
+        await ctx.provider.reload();
+      }
       if (previousLanguage !== state.options.language) {
         await Promise.allSettled([
           rpc.events.emit('language', { value: state.options.language }),
@@ -600,7 +608,7 @@ export default Plugin.define({
       candidate = { snapshot, revision };
       try {
         await ctx.provider.reload();
-        if (!interruption()) {
+        if (!interruption() && (snapshot.kind !== 'strata' || state.options.strataEnabled)) {
           state.snapshot = snapshot;
           state.signature = signature;
           return;
@@ -702,6 +710,7 @@ export default Plugin.define({
         state.server = server;
         if (kind === 'llamacpp') ensureProgressStream(baseURL, credential.key, identity);
         else stopProgressStream();
+        if (kind === 'strata' && !state.options.strataEnabled) return { status: 'ok', models: 0, skipped: 0 };
 
         if (!payload || reload) {
           payload = await fetchCatalogPayload(serverModelsURL(baseURL, kind, { reload }), credential.key, signal);
@@ -727,6 +736,7 @@ export default Plugin.define({
       interrupted = interruption();
       if (interrupted) return { status: interrupted };
       if (connectionKey(stillActive) !== identity) return { status: 'stale' };
+      if (kind === 'strata' && !state.options.strataEnabled) return { status: 'ok', models: 0, skipped: 0 };
       const { models, skipped, cache, captured } = catalog;
 
       const keyHash = createHash('sha256').update(credential.key).digest('hex');
