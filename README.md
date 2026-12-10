@@ -2,14 +2,20 @@
 
 **Español** | [English](#english)
 
-Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router** y publica sus modelos en el catálogo de OpenCode.
+Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router o Strata** y publica sus modelos en el catálogo de OpenCode.
 
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.3.4` |
+| Versión | `1.3.5` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
+
+### Novedades en 1.3.5
+
+- **Compatibilidad con Strata**: detecta si la conexión apunta a Strata o a un router llama.cpp y publica su catálogo bajo el proveedor `llama.cpp`.
+- **Modelos identificados**: los modelos de Strata muestran el sufijo `(strata)` sin cambiar su identificador. El soporte puede activarse o desactivarse desde **Ajustes avanzados**.
+- **Cambio de servidor**: `/llamacpp-refresh` detecta el servidor activo en la misma URL y sustituye el catálogo sin mezclar las capacidades de ambos.
 
 ### Novedades en 1.3.4
 
@@ -35,16 +41,17 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router**
 
 ## Qué es
 
-`opencode-llamacpp-v2` conecta OpenCode con un servidor llama.cpp que ejecuta varios modelos mediante el modo router de `llama-server`. El plugin descubre los modelos disponibles, obtiene su contexto y capacidades, y los publica como un proveedor compatible con la API de OpenAI.
+`opencode-llamacpp-v2` conecta OpenCode con un router de `llama-server` o con un servidor Strata. El plugin detecta cuál responde, descubre sus modelos, obtiene su contexto y capacidades, y los publica como un proveedor compatible con la API de OpenAI.
 
-El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que expone el servidor y a traducirlo al modelo de datos de OpenCode V2.
+El plugin no arranca ni gestiona ninguno de los servidores. Se limita a leer el catálogo que expone el servidor y a traducirlo al modelo de datos de OpenCode V2.
 
 ## Características
 
 - Añade la integración `llama.cpp` a `/connect`.
 - Solicita la URL del servidor y la API key.
-- Valida que el servidor esté en modo router y lee `models_autoload` y `max_instances` de `GET /props`.
-- Descubre los modelos con `GET /models`, sin cargarlos.
+- Detecta Strata o valida que llama.cpp esté en modo router, y lee los datos disponibles de `GET /props`.
+- Descubre los modelos con `GET /models` en el router o `GET /v1/models` en Strata, sin cargarlos.
+- Distingue los modelos de Strata con `(strata)` y permite desactivar su compatibilidad por proyecto.
 - Obtiene el contexto configurado desde `--ctx-size`, `-c` o `-ctx`, o desde `status.preset`.
 - Acepta contexto explícito aunque `--fit` esté activo.
 - Usa `n_ctx` por slot y `total_slots` de `GET /props` para instancias residentes.
@@ -58,7 +65,7 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 - Publica un límite de salida configurable, ajustado al contexto y a `--n-predict`.
 - Descubre los niveles de razonamiento de las instancias cargadas o dormidas con `GET /props`.
 - Publica esos niveles como `variants` de OpenCode para el selector de thinking effort.
-- Cachea niveles y capacidades, incluido el soporte de herramientas, por conexión y modelo.
+- Cachea niveles y capacidades del router por conexión y modelo; para Strata usa los datos confirmados en el refresco actual.
 - Refresca el catálogo al seleccionar un modelo y al recibir el primer token de una respuesta.
 - Actualiza el catálogo al arrancar, al conectar o cambiar de cuenta y con `/llamacpp-refresh`.
 - Recarga las fuentes del router con `GET /models?reload=1` al ejecutar `/llamacpp-refresh`.
@@ -67,7 +74,7 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
 - Ofrece `/llamacpp-options` para ver y modificar todas las opciones desde la TUI, con overrides por proyecto.
 - Permite ajustar el muestreo por modelo y modo, y autocompletarlo desde fichas públicas de Hugging Face.
-- Escucha `GET /models/sse` y muestra el progreso de carga o descarga en la TUI.
+- Escucha `GET /models/sse` del router y muestra el progreso de carga o descarga en la TUI.
 
 ## Cómo funciona
 
@@ -78,7 +85,7 @@ El plugin no arranca ni gestiona llama.cpp. Se limita a leer el catálogo que ex
 Integración llama.cpp
    │  URL + API key
    ▼
-GET /models del router llama.cpp
+GET /models del router o /v1/models de Strata
    │
    ▼
 Normalización de modelos, contexto y capacidades
@@ -99,8 +106,8 @@ El plugin registra:
 ## Requisitos
 
 - OpenCode V2 con la API de plugins `2.3.x`.
-- Un servidor llama.cpp en modo router que exponga `GET /models`.
-- Acceso de red desde OpenCode al servidor llama.cpp.
+- Un servidor llama.cpp en modo router que exponga `GET /models`, o un servidor Strata que exponga `GET /v1/models`.
+- Acceso de red desde OpenCode al servidor configurado.
 - Node.js y npm para la instalación manual.
 
 El servidor llama.cpp puede arrancarse con `--models-dir`, `--models-preset` o ambos. Si se usa autenticación, debe configurarse `--api-key`.
@@ -158,6 +165,7 @@ Ejemplo con todas las opciones disponibles:
 | `maxOutputTokens` | `32000` | Tope de salida solicitado por OpenCode. Se ajusta al contexto y a un `--n-predict` positivo. No es una capacidad máxima detectada del GGUF. |
 | `fallbackContext` | `131072` | Contexto aplicado solo cuando el modelo no declara `--ctx-size`, no ofrece contexto efectivo ni declara `context_length`. `0` desactiva el fallback. |
 | `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor entre `30` y `86400` (24 h) activa consultas periódicas. |
+| `strataEnabled` | `true` | Activa la compatibilidad con Strata; se puede cambiar desde **Ajustes avanzados**. |
 | `reasoning` | ver campos siguientes | Grupo de opciones de razonamiento. |
 | `reasoning.enabled` | `true` | Publica variants de razonamiento. `false` los desactiva, pero el plugin sigue leyendo `/props` para herramientas y contexto. |
 | `reasoning.cache` | `true` | Guarda niveles y capacidades, incluido el soporte de herramientas, en el almacenamiento persistente del plugin. |
@@ -409,7 +417,7 @@ En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_
 
 ## Descubrimiento de modelos
 
-Para cada entrada de `GET /models`, el plugin aplica estas reglas:
+Para cada entrada de `GET /models` del router llama.cpp, el plugin aplica estas reglas:
 
 - **Contexto explícito**: `--ctx-size`, `-c` o `-ctx` en `status.args`, o `ctx-size` en `status.preset`.
 - **Contexto de `/props`**: `default_generation_settings.n_ctx` de la instancia residente; ya es contexto por slot.
@@ -429,6 +437,8 @@ Para cada entrada de `GET /models`, el plugin aplica estas reglas:
 - **Fecha**: se ignora `created`, porque en el router representa la hora de la petición, no la fecha de publicación del modelo.
 
 El contexto explícito, el efectivo total, el medido, el entrenado y el fallback se dividen entre slots cuando `--parallel` es mayor que 1 y el KV no es unificado. Los contextos por slot (`/props`, `meta.n_ctx`) no se dividen. Antes de cargar, `context_length` permite estimar el contexto por slot a partir del GGUF; tras la carga, `/props` da el valor efectivo, incluido cualquier ajuste de `--fit`.
+
+En Strata se leen el contexto, el límite de salida y las modalidades de `/v1/models` y, cuando están disponibles, las capacidades y el muestreo de `/props`. Los datos de capacidades de Strata no se reutilizan de la caché. Los niveles `none/low/medium/high` se ofrecen para Qwen4 cuando se detecta el control de razonamiento.
 
 ## Aviso en la TUI
 
@@ -595,6 +605,7 @@ El paquete npm solo publica `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.md`,
 ## Compatibilidad y limitaciones
 
 - Compatible con OpenCode V2 y la API de plugins `2.3.2`.
+- Compatible con Strata y con el router de llama.cpp; la barra de progreso de carga solo está disponible para el router.
 - Usa `chat_template_caps` de llama.cpp y comprueba la plantilla Jinja publicada en busca de controles conocidos.
 - Los niveles de razonamiento dependen de la plantilla. Muchos modelos solo permiten activar o desactivar el pensamiento, no elegir esfuerzo; en esos casos se ofrecen `none/low/medium/high/max` con presupuestos de tokens, igual que la WebUI de llama.cpp.
 - El primer mensaje tras seleccionar un modelo usa el esfuerzo por defecto del servidor; los variants aparecen después de que el modelo se cargue.
@@ -629,6 +640,7 @@ MIT. Consulta el archivo `LICENSE`.
 - OpenCode V2, RPC: https://opencode.ai/docs/build/plugins/rpc/
 - Esquemas de OpenCode: https://github.com/anomalyco/opencode/tree/dev/packages/schema/src
 - llama.cpp, servidor: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- Strata, referencia del servidor: https://github.com/Niko1221/Strata/blob/main/docs/DETAILS.md
 
 ---
 
@@ -636,14 +648,20 @@ MIT. Consulta el archivo `LICENSE`.
 
 [Español](#opencode-llamacpp-v2) | **English**
 
-Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode** and publishes its models in the OpenCode catalog.
+Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode or Strata** and publishes its models in the OpenCode catalog.
 
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.3.4` |
+| Version | `1.3.5` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
+
+### What's new in 1.3.5
+
+- **Strata support**: detects whether the connection points to Strata or a llama.cpp router and publishes its catalog under the `llama.cpp` provider.
+- **Identified models**: Strata models display the `(strata)` suffix without changing their identifiers. Support can be enabled or disabled under **Advanced settings**.
+- **Server switching**: `/llamacpp-refresh` detects the active server at the same URL and replaces the catalog without mixing their capabilities.
 
 ### What's new in 1.3.4
 
@@ -669,16 +687,17 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode**
 
 ## What it is
 
-`opencode-llamacpp-v2` connects OpenCode to a llama.cpp server that runs multiple models through `llama-server`'s router mode. The plugin discovers the available models, reads their context and capabilities, and publishes them as a provider compatible with the OpenAI API.
+`opencode-llamacpp-v2` connects OpenCode to a `llama-server` router or a Strata server. The plugin detects which one is responding, discovers its models, reads their context and capabilities, and publishes them as a provider compatible with the OpenAI API.
 
-The plugin does not start or manage llama.cpp. It only reads the catalog exposed by the server and translates it into the OpenCode V2 data model.
+The plugin does not start or manage either server. It only reads the catalog exposed by the server and translates it into the OpenCode V2 data model.
 
 ## Features
 
 - Adds the `llama.cpp` integration to `/connect`.
 - Asks for the server URL and API key.
-- Validates that the server is in router mode and reads `models_autoload` and `max_instances` from `GET /props`.
-- Discovers models with `GET /models` without loading them.
+- Detects Strata or validates that llama.cpp is in router mode, and reads available information from `GET /props`.
+- Discovers models with `GET /models` on the router or `GET /v1/models` on Strata without loading them.
+- Identifies Strata models with `(strata)` and allows support to be disabled per project.
 - Reads the configured context from `--ctx-size`, `-c` or `-ctx`, or from `status.preset`.
 - Accepts an explicit context even when `--fit` is enabled.
 - Uses per-slot `n_ctx` and `total_slots` from `GET /props` for resident instances.
@@ -692,7 +711,7 @@ The plugin does not start or manage llama.cpp. It only reads the catalog exposed
 - Publishes a configurable output limit, clamped to the context and to `--n-predict`.
 - Discovers reasoning levels from loaded or sleeping instances with `GET /props`.
 - Publishes those levels as OpenCode `variants` for the thinking effort selector.
-- Caches levels and capabilities, including tool support, per connection and model.
+- Caches router levels and capabilities per connection and model; Strata uses data confirmed during the current refresh.
 - Refreshes the catalog when a model is selected and on the first token of a response.
 - Updates the catalog on startup, on connect or account switch, and with `/llamacpp-refresh`.
 - Reloads the router sources with `GET /models?reload=1` when running `/llamacpp-refresh`.
@@ -702,7 +721,7 @@ The plugin does not start or manage llama.cpp. It only reads the catalog exposed
 - Provides `/llamacpp-options` to view and change every option from the TUI, with per-project overrides.
 - Lets you turn off reasoning during native session compaction and use the plugin in English or Spanish.
 - Lets you tune per-model, per-mode sampling and autocomplete it from public Hugging Face model cards.
-- Listens to `GET /models/sse` and shows load or download progress in the TUI.
+- Listens to the router's `GET /models/sse` and shows load or download progress in the TUI.
 
 ## How it works
 
@@ -713,7 +732,7 @@ The plugin does not start or manage llama.cpp. It only reads the catalog exposed
 llama.cpp integration
    │  URL + API key
    ▼
-GET /models from the llama.cpp router
+GET /models from the router or /v1/models from Strata
    │
    ▼
 Model, context and capability normalization
@@ -734,8 +753,8 @@ The plugin registers:
 ## Requirements
 
 - OpenCode V2 with the `2.3.x` plugin API.
-- A llama.cpp server in router mode that exposes `GET /models`.
-- Network access from OpenCode to the llama.cpp server.
+- A llama.cpp server in router mode that exposes `GET /models`, or a Strata server that exposes `GET /v1/models`.
+- Network access from OpenCode to the configured server.
 - Node.js and npm for the manual installation.
 
 The llama.cpp server can be started with `--models-dir`, `--models-preset`, or both. If authentication is used, `--api-key` must be configured.
@@ -795,6 +814,7 @@ Full example with every available option:
 | `maxOutputTokens` | `32000` | Output limit requested by OpenCode. It is clamped to the context and to a positive `--n-predict`. It is not a maximum capability detected from the GGUF. |
 | `fallbackContext` | `131072` | Context applied only when the model declares no `--ctx-size`, provides no effective context and declares no `context_length`. `0` disables the fallback. |
 | `refreshIntervalSeconds` | `0` | `0` disables periodic refreshes. A value between `30` and `86400` (24 h) enables periodic queries. |
+| `strataEnabled` | `true` | Enables Strata support; it can be changed under **Advanced settings**. |
 | `compaction.reasoning` | `true` | Keeps OpenCode's default compaction behavior. Set to `false` to disable reasoning where the model supports it, or use its lowest verified effort. |
 | `language` | `"auto"` | Use the TUI client's locale, or select `"en"` or `"es"` for the project. Falls back to English. |
 | `reasoning` | see the fields below | Reasoning options group. |
@@ -1062,7 +1082,7 @@ The current OpenCode TUI plugin API does not expose a separate OpenCode language
 
 ## Model discovery
 
-For each `GET /models` entry, the plugin applies these rules:
+For each llama.cpp router `GET /models` entry, the plugin applies these rules:
 
 - **Explicit context**: `--ctx-size`, `-c` or `-ctx` in `status.args`, or `ctx-size` in `status.preset`.
 - **`/props` context**: `default_generation_settings.n_ctx` from the resident instance; it is already a per-slot context.
@@ -1082,6 +1102,8 @@ For each `GET /models` entry, the plugin applies these rules:
 - **Date**: `created` is ignored, because in the router it represents the request time, not the model publication date.
 
 Explicit, total effective, measured, trained and fallback contexts are divided across slots when `--parallel` is greater than 1 and the KV cache is not unified. Per-slot contexts (`/props`, `meta.n_ctx`) are not divided. Before loading, `context_length` provides a per-slot estimate based on the GGUF metadata; after loading, `/props` reports the effective context, including any adjustment made by `--fit`.
+
+For Strata, the plugin reads context, output limit and modalities from `/v1/models` and, when available, capabilities and sampling from `/props`. Strata capabilities are not reused from the cache. The `none/low/medium/high` levels are offered for Qwen4 when the thinking control is detected.
 
 ## TUI notice
 
@@ -1252,6 +1274,7 @@ The npm package only publishes `index.js`, `rpc.js`, `tui.js`, `lib/`, `README.m
 ## Compatibility and limitations
 
 - Compatible with OpenCode V2 and the `2.3.2` plugin API.
+- Compatible with Strata and the llama.cpp router; load progress is only available for the router.
 - It uses llama.cpp's `chat_template_caps` and checks the reported Jinja template for known request controls.
 - Reasoning levels depend on the template. Many models only allow thinking to be enabled or disabled, not effort selection; in those cases `none/low/medium/high/max` are offered with token budgets, like the llama.cpp WebUI.
 - The first message after selecting a model uses the server's default effort; variants appear after the model loads.
@@ -1286,3 +1309,4 @@ MIT. See the `LICENSE` file.
 - OpenCode V2, RPC: https://opencode.ai/docs/build/plugins/rpc/
 - OpenCode schemas: https://github.com/anomalyco/opencode/tree/dev/packages/schema/src
 - llama.cpp, server: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- Strata, server reference: https://github.com/Niko1221/Strata/blob/main/docs/DETAILS.md
