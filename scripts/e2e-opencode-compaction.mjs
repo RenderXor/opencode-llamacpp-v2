@@ -14,9 +14,22 @@ const pluginURL = new URL('../', import.meta.url).href;
 const root = await mkdtemp(join(tmpdir(), 'llamacpp-compaction-'));
 const captures = [];
 let inputTokens;
+let strata = false;
 
 const router = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/health' && strata) {
+    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+      service: 'strata', model: 'switchable', family: 'qwen4',
+    }));
+  }
+  if (url.pathname === '/v1/models' && strata) {
+    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+      data: ['switchable', 'effort-only'].map(id => ({
+        id, status: { value: 'loaded' }, context_length: 32000, limit: { output: 28000 },
+      })),
+    }));
+  }
   if (url.pathname === '/models') {
     return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
       data: ['switchable', 'effort-only'].map(id => ({
@@ -27,7 +40,7 @@ const router = createServer(async (req, res) => {
   if (url.pathname === '/props') {
     const model = url.searchParams.get('model');
     const effort = model === 'effort-only';
-    const props = !model ? { role: 'router' } : {
+    const props = !model ? (strata ? { build_info: 'Strata 0.1.77', models_autoload: true } : { role: 'router' }) : {
       chat_template: effort ? "{% if reasoning_effort == 'low' %}<ifm|think_faster>{% endif %}"
         : '{% if enable_thinking is false %}<think></think>{% endif %}',
       chat_template_caps: { supports_reasoning_effort: effort, reasoning_effort_levels: effort ? ['high', 'low'] : [] },
@@ -66,7 +79,8 @@ async function until(description, check) {
   throw new Error(`Timed out: ${description}`, { cause: lastError });
 }
 
-async function run(routerURL, background) {
+async function run(routerURL, background, strataMode = false) {
+  strata = strataMode;
   const project = await mkdtemp(join(root, 'project-'));
   await writeFile(join(project, 'opencode.json'), JSON.stringify({
     plugins: [{ package: pluginURL, options: { maxOutputTokens: 4096 } }],
@@ -128,7 +142,7 @@ async function run(routerURL, background) {
 
     await prompt(13000);
     await prompt(15000);
-    if (!background) assert.equal((await compact()).chat_template_kwargs.enable_thinking, true);
+    if (!background && !strata) assert.equal((await compact()).chat_template_kwargs.enable_thinking, true);
     await rpc.applyOptions({ operation: 'patch', path: 'compaction.reasoning', value: false }, options);
     await rpc.applyOptions({ operation: 'patch', path: 'language', value: 'es' }, options);
     assert.equal((await getOptions()).effective.language, 'es');
@@ -144,11 +158,15 @@ async function run(routerURL, background) {
     const { body } = await summaryAfter(start);
     assert.equal(body.model, 'switchable');
     assert.equal(body.reasoning_effort, 'none');
-    assert.equal(body.chat_template_kwargs.enable_thinking, false);
-    assert.ok(captures.slice(start).some(item => !item.summary && item.body.chat_template_kwargs?.enable_thinking === true));
+    if (!strata) {
+      assert.equal(body.chat_template_kwargs.enable_thinking, false);
+      assert.ok(captures.slice(start).some(item => !item.summary && item.body.chat_template_kwargs?.enable_thinking === true));
+    } else {
+      assert.ok(captures.slice(start).some(item => !item.summary && item.body.model === 'switchable' && item.body.reasoning_effort === 'high'));
+    }
     console.log(background ? 'Background compaction checked' : 'Automatic compaction checked');
 
-    if (!background) {
+    if (!background && !strata) {
       await client.session.switchModel({ sessionID, model: model('effort-only') });
       await prompt(13000);
       await prompt(15000);
@@ -177,6 +195,7 @@ try {
   const routerURL = `http://127.0.0.1:${router.address().port}`;
   await run(routerURL, false);
   await run(routerURL, true);
+  await run(routerURL, false, true);
 } finally {
   router.close();
   await rm(root, { recursive: true, force: true });

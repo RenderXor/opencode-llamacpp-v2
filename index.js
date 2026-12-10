@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Plugin, Model, Provider, Integration } from '@opencode/plugin';
-import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, parseRouterCatalog } from './lib/router.js';
+import { normalizeBaseURL, serverModelsURL, serverHealthURL, detectServerKind, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, parseRouterCatalog, parseStrataCatalog } from './lib/router.js';
 import {
   CACHE_KEY, CACHE_VERSION, cacheKey, cachedCaps, isResident, parseProps, presetFingerprint, propsURL,
   decodeCache, pruneCache, samplingFingerprint, applyCompactionReasoning, compactionReasoning,
@@ -22,6 +22,10 @@ function connectionKey(connection) {
   return connection.type === 'credential' ? `credential:${connection.id}` : `env:${connection.name}`;
 }
 
+function needsAuth(status) {
+  return status === 401 || status === 403;
+}
+
 async function fetchJSON(url, apiKey, signal) {
   const response = await fetch(url, {
     method: 'GET',
@@ -29,18 +33,19 @@ async function fetchJSON(url, apiKey, signal) {
     headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
   });
+  if (needsAuth(response.status)) {
+    const error = new MessageError('keyRejected');
+    error.status = response.status;
+    throw error;
+  }
   if (!response.ok) return null;
   return response.json();
 }
 
-async function fetchProps(baseURL, apiKey, modelId, signal) {
-  const payload = await fetchJSON(propsURL(baseURL, modelId), apiKey, signal);
+async function fetchProps(baseURL, apiKey, modelId, signal, kind = 'llamacpp') {
+  const url = propsURL(baseURL, modelId);
+  const payload = await fetchJSON(kind === 'strata' ? url.replace('&autoload=false', '') : url, apiKey, signal);
   return payload ? parseProps(payload) : null;
-}
-
-async function fetchServerProps(baseURL, apiKey, signal) {
-  const payload = await fetchJSON(serverPropsURL(baseURL), apiKey, signal);
-  return payload ? parseServerProps(payload) : null;
 }
 
 /**
@@ -49,18 +54,21 @@ async function fetchServerProps(baseURL, apiKey, signal) {
  * This runs even when reasoning variants are disabled: tools and context are
  * model capabilities, not reasoning features.
  */
-async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
+async function enrichCatalog(payload, baseURL, apiKey, cache, signal, kind = 'llamacpp') {
   const entries = { ...cache.entries };
   const models = Array.isArray(payload?.data) ? payload.data : [];
   const resident = models.filter(raw => isResident(raw) && typeof raw.id === 'string');
   const captured = [];
   const props = {};
+  const caps = {};
   await Promise.all(resident.map(async raw => {
     try {
-      const fresh = await fetchProps(baseURL, apiKey, raw.id, signal);
+      const fresh = await fetchProps(baseURL, apiKey, raw.id, signal, kind);
       if (!fresh) return;
       props[raw.id] = { nCtx: fresh.nCtx, slots: fresh.slots, modalities: fresh.modalities, sampling: fresh.sampling };
-      if (fresh.caps) {
+      if (kind === 'strata') {
+        if (fresh.caps) caps[raw.id] = fresh.caps;
+      } else if (fresh.caps) {
         const key = cacheKey(baseURL, raw.id);
         const fingerprint = presetFingerprint(raw);
         const samplingIdentity = fresh.sampling ? samplingFingerprint(raw) : undefined;
@@ -86,17 +94,19 @@ async function enrichCatalog(payload, baseURL, apiKey, cache, signal) {
       captured.push(raw.id);
     } catch { /* Capability discovery is optional and must not break the catalog. */ }
   }));
-  const caps = {};
-  for (const raw of models) {
-    if (typeof raw?.id !== 'string') continue;
-    const entry = cachedCaps(raw, baseURL, entries);
-    if (entry) caps[raw.id] = entry;
+  // Strata does not expose a preset fingerprint to tie old capabilities to the current model.
+  if (kind === 'llamacpp') {
+    for (const raw of models) {
+      if (typeof raw?.id !== 'string') continue;
+      const entry = cachedCaps(raw, baseURL, entries);
+      if (entry) caps[raw.id] = entry;
+    }
   }
   return { caps, entries, captured, props };
 }
 
-async function fetchCatalog(baseURL, apiKey, options, cache, { reload, signal }) {
-  const response = await fetch(routerModelsURL(baseURL, { reload }), {
+async function fetchCatalogPayload(url, apiKey, signal) {
+  const response = await fetch(url, {
     method: 'GET',
     redirect: 'error',
     headers: { Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
@@ -109,8 +119,25 @@ async function fetchCatalog(baseURL, apiKey, options, cache, { reload, signal })
   }
   const payload = await response.json();
   signal.throwIfAborted();
-  const { caps, entries, captured, props } = await enrichCatalog(payload, baseURL, apiKey, cache, signal);
-  const catalog = parseRouterCatalog(payload, { ...options, caps, props });
+  if (!Array.isArray(payload?.data)) throw new MessageError('invalidCatalog');
+  return payload;
+}
+
+function assertCatalogKind(payload, kind, { requireEvidence = false } = {}) {
+  const strata = payload.data.some(model => model?.owned_by === 'strata');
+  const router = payload.data.some(model => model?.owned_by === 'llamacpp'
+    || (model?.owned_by !== 'strata'
+      && (Array.isArray(model?.status?.args) || typeof model?.status?.preset === 'string')));
+  if (kind === 'llamacpp' ? strata : router) throw new MessageError('serverChangedDuringRefresh');
+  if (requireEvidence && !router) throw new MessageError('unknownServerKind');
+}
+
+async function mapCatalog(payload, baseURL, apiKey, options, cache, { signal, kind, health, server }) {
+  assertCatalogKind(payload, kind);
+  const { caps, entries, captured, props } = await enrichCatalog(payload, baseURL, apiKey, cache, signal, kind);
+  const catalog = kind === 'strata'
+    ? parseStrataCatalog(payload, { ...options, caps, props, autoload: server?.autoload, strataModel: {id:health?.model, family:health?.family} })
+    : parseRouterCatalog(payload, { ...options, caps, props });
   return { ...catalog, cache: { version: CACHE_VERSION, entries }, captured };
 }
 
@@ -165,6 +192,7 @@ export default Plugin.define({
       snapshot: null,
       signature: null,
       server: null,
+      serverKind: null,
       progressStream: null,
       progressDisabled: null,
       cache: decodeCache(undefined),
@@ -239,7 +267,7 @@ export default Plugin.define({
         let control = model.compactionReasoning;
         if (control === undefined) {
           const signal = AbortSignal.any([lifecycle.signal, event.request.signal]);
-          const props = await fetchProps(snapshot.baseURL, snapshot.apiKey, id, signal).catch(() => null);
+          const props = await fetchProps(snapshot.baseURL, snapshot.apiKey, id, signal, snapshot.kind).catch(() => null);
           control = compactionReasoning(id, props?.caps, Boolean(model.compatibility));
         }
         if (!control || closing || state.options.compaction.reasoning || revision !== credentialRevision) return;
@@ -333,8 +361,9 @@ export default Plugin.define({
     let lastSelection = null;
 
     async function askLocal(snapshot, model, prompt) {
-      const caps = state.cache.entries[cacheKey(snapshot.baseURL, model.id)];
-      const response = await fetch(`${snapshot.baseURL}/chat/completions?autoload=false`, {
+      const thinking = snapshot.kind === 'strata' ? model.thinking
+        : state.cache.entries[cacheKey(snapshot.baseURL, model.id)]?.thinking;
+      const response = await fetch(`${snapshot.baseURL}/chat/completions${snapshot.kind === 'strata' ? '' : '?autoload=false'}`, {
         method: 'POST',
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...(snapshot.apiKey ? { Authorization: `Bearer ${snapshot.apiKey}` } : {}) },
@@ -345,7 +374,7 @@ export default Plugin.define({
           max_tokens: 400,
           stream: false,
           response_format: { type: 'json_object' },
-          ...(caps?.thinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+          ...(thinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         }),
         signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(60000)]),
       });
@@ -398,6 +427,7 @@ export default Plugin.define({
           ? snapshot?.catalog.find(model => model.id === selected.id && model.resident)
           : undefined;
         if (local) return { model: local.id, ask: prompt => askLocal(snapshot, local, prompt) };
+        if (selected.providerID === PROVIDER_ID) return undefined;
         return { model: selected.id, ask: prompt => askSelected(selected, prompt) };
       }
       const resident = (snapshot?.catalog ?? []).filter(model => model.resident && model.id !== exclude);
@@ -601,6 +631,7 @@ export default Plugin.define({
         state.snapshot = null;
         state.signature = null;
         state.server = null;
+        state.serverKind = null;
         state.progressDisabled = null;
         stopProgressStream();
         state.captured.clear();
@@ -627,31 +658,60 @@ export default Plugin.define({
       }
       const baseURL = normalizeBaseURL(urlInput);
 
-      // Router-level props: role validation, autoload and capacity. These
-      // change only when the server restarts, so they are cached per connection.
-      if (!state.server) {
-        const server = await fetchServerProps(baseURL, credential.key, lifecycle.signal);
-        interrupted = interruption();
-        if (interrupted) return { status: interrupted };
-        assertRouterRole(server);
-        if (server) {
-          state.server = server;
-          if (server.autoload === false) {
-            console.info(`[opencode-llamacpp-v2] ${t('routerAutoloadDisabled')}`);
-          }
-        }
-      }
-
-      ensureProgressStream(baseURL, credential.key, identity);
-
+      const signal = lifecycle.signal;
+      const [healthProbe, propsProbe] = await Promise.allSettled([
+        fetchJSON(serverHealthURL(baseURL), credential.key, signal),
+        fetchJSON(serverPropsURL(baseURL), credential.key, signal),
+      ]);
+      interrupted = interruption();
+      if (interrupted) return { status: interrupted };
+      const health = healthProbe.value;
+      const rawProps = propsProbe.value;
+      const probeAuthError = [propsProbe.reason, healthProbe.reason].find(error => needsAuth(error?.status));
+      const detected = detectServerKind(health, rawProps);
+      const kind = detected ?? 'llamacpp';
+      const server = parseServerProps(rawProps);
       let catalog;
       try {
-        catalog = await fetchCatalog(baseURL, credential.key, state.options, state.cache, { reload, signal: lifecycle.signal });
+        if (health?.service === 'strata' && rawProps?.role === 'router' && detectServerKind(null, rawProps) !== 'strata') {
+          throw new MessageError('serverChangedDuringRefresh');
+        }
+        if (kind === 'llamacpp') assertRouterRole(server);
+        let payload;
+        if (!detected && state.serverKind === 'strata') {
+          // Both engines can answer /models. Probe without asking either to reload.
+          payload = await fetchCatalogPayload(serverModelsURL(baseURL, kind), credential.key, signal);
+          assertCatalogKind(payload, kind, { requireEvidence: true });
+        }
+        const current = await ctx.integration.connection.active(PROVIDER_ID);
+        interrupted = interruption();
+        if (interrupted) return { status: interrupted };
+        if (connectionKey(current) !== identity) return { status: 'stale' };
+        state.serverKind = kind;
+        if (state.snapshot && state.snapshot.kind !== kind) {
+          stopProgressStream();
+          state.progressDisabled = null;
+          state.snapshot = null;
+          state.signature = null;
+          state.captured.clear();
+          lastSelection = null;
+          await ctx.provider.reload();
+          interrupted = interruption();
+          if (interrupted) return { status: interrupted };
+        }
+        state.server = server;
+        if (kind === 'llamacpp') ensureProgressStream(baseURL, credential.key, identity);
+        else stopProgressStream();
+
+        if (!payload || reload) {
+          payload = await fetchCatalogPayload(serverModelsURL(baseURL, kind, { reload }), credential.key, signal);
+        }
+        catalog = await mapCatalog(payload, baseURL, credential.key, state.options, state.cache, { signal, kind, health, server });
       } catch (error) {
         interrupted = interruption();
         if (interrupted) return { status: interrupted };
-        if (error?.status === 404) state.server = null; // A restarted server may have a different role.
-        if (error?.status === 401 || error?.status === 403) {
+        const failure = !detected && !needsAuth(error?.status) ? probeAuthError ?? error : error;
+        if (needsAuth(failure?.status)) {
           stopProgressStream();
           try {
             await ctx.integration.connection.status({
@@ -660,7 +720,7 @@ export default Plugin.define({
             });
           } catch { /* Connection status is optional for the catalog. */ }
         }
-        throw error;
+        throw failure;
       }
       // Prevent a slow response from overwriting a newly selected connection.
       const stillActive = await ctx.integration.connection.active(PROVIDER_ID);
@@ -670,9 +730,9 @@ export default Plugin.define({
       const { models, skipped, cache, captured } = catalog;
 
       const keyHash = createHash('sha256').update(credential.key).digest('hex');
-      const signature = JSON.stringify({ identity, baseURL, keyHash, models });
+      const signature = JSON.stringify({ identity, baseURL, keyHash, kind, models });
       if (signature !== state.signature) {
-        await publishCatalog({ connection, baseURL, apiKey: credential.key, catalog: models }, signature, revision, interruption);
+        await publishCatalog({ connection, baseURL, apiKey: credential.key, kind, catalog: models }, signature, revision, interruption);
       }
       interrupted = interruption();
       if (interrupted) return { status: interrupted };

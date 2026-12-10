@@ -252,7 +252,7 @@ http://127.0.0.1:8080
 
 Sustituye `127.0.0.1:8080` por la dirección y el puerto del servidor. Si el servidor está detrás de un proxy con prefijo, incluye ese prefijo en la URL.
 
-4. Introduce la API key configurada en llama.cpp mediante `--api-key`.
+4. Introduce la API key configurada en el servidor; si no requiere clave, usa una clave de conexión como marcador.
 5. Confirma la conexión.
 
 Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una actualización después de modificar presets:
@@ -263,14 +263,15 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 
 ## Uso
 
-- El selector de modelos muestra los modelos publicados por el router.
+- El selector muestra los modelos del router llama.cpp o de Strata detectado en esa URL. Se conserva el identificador de proveedor `llama.cpp`.
 - Cada modelo conserva el contexto configurado o el contexto efectivo de la instancia.
-- `/llamacpp-refresh` consulta `/models?reload=1`, recarga las fuentes del router y actualiza el catálogo.
+- `/llamacpp-refresh` vuelve a detectar el servidor: en llama.cpp recarga las fuentes con `/models?reload=1`; en Strata consulta `/v1/models` sin cargar ni descargar modelos.
 - `/llamacpp-options` abre un menú con todas las opciones, las aplica en caliente y guarda los cambios por proyecto.
 - Dentro de `/llamacpp-options`, **Muestreo por modelo** ajusta y autocompleta los parámetros de muestreo de cada perfil.
 - Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
 - Si el router devuelve un catálogo válido vacío o todos sus modelos se omiten, se retiran los modelos anteriores del selector.
 - Al cambiar de cuenta o conexión, el inventario anterior deja de mostrarse.
+- Al sustituir un servidor por otro en el mismo puerto, ejecuta `/llamacpp-refresh`. Si una sesión tenía seleccionado un modelo que ya no existe, selecciona otro manualmente.
 
 ## Progreso de carga
 
@@ -285,6 +286,7 @@ qwen3.5-4b-mtp ███░░░░░░░ 25%
 - Las descargas agregan `done/total` de todos los ficheros.
 - Al completarse una descarga se muestra el 100 % brevemente. Si falla, se muestra un error; si se pausa, se oculta la barra.
 - Si el router no expone `/models/sse`, la barra se desactiva y el resto del plugin sigue funcionando.
+- En Strata no se solicita `/models/sse` y no se muestra progreso de carga.
 - Requiere una build de llama.cpp que emita `progress` en `status_change`; `b12631` lo hace.
 
 ## Thinking effort
@@ -888,7 +890,7 @@ http://127.0.0.1:8080
 
 Replace `127.0.0.1:8080` with the server address and port. If the server is behind a proxy with a path prefix, include that prefix in the URL.
 
-4. Enter the API key configured in llama.cpp through `--api-key`.
+4. Enter the server's API key; if it does not require one, use a placeholder connection key.
 5. Confirm the connection.
 
 The models will appear in the OpenCode model selector. To force an update after changing presets:
@@ -899,14 +901,15 @@ The models will appear in the OpenCode model selector. To force an update after 
 
 ## Usage
 
-- The model selector shows the models published by the router.
+- The model selector shows models from the llama.cpp router or Strata detected at that URL. The provider ID remains `llama.cpp`.
 - Each model keeps the configured context or the effective context of the instance.
-- `/llamacpp-refresh` queries `/models?reload=1`, reloads the router sources and updates the catalog.
+- `/llamacpp-refresh` detects the server again: llama.cpp reloads sources using `/models?reload=1`; Strata queries `/v1/models` without loading or unloading models.
 - `/llamacpp-options` opens a menu with every option, applies changes immediately and saves them per project.
 - Inside `/llamacpp-options`, **Sampling per model** tunes and autocompletes each sampling profile.
 - If the server stops responding temporarily, the last valid inventory for the same connection is kept.
 - If the router returns a valid empty catalog or all its models are skipped, the previous models are removed from the selector.
 - When the account or connection changes, the previous inventory is no longer shown.
+- After replacing one server with the other on the same port, run `/llamacpp-refresh`. If a session had selected a model that no longer exists, select another model manually.
 
 ## Load progress
 
@@ -921,6 +924,7 @@ qwen3.5-4b-mtp ███░░░░░░░ 25%
 - Downloads aggregate `done/total` from every file.
 - Completed downloads briefly show 100%. Failed downloads show an error, and paused downloads hide the bar.
 - If the router does not expose `/models/sse`, the bar is disabled and the rest of the plugin keeps working.
+- Strata does not use `/models/sse`, so load progress is not displayed.
 - Requires a llama.cpp build that emits `progress` in `status_change`; `b12631` does.
 
 ## Thinking effort

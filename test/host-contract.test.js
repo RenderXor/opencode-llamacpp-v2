@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { optionsKey } from '../lib/options.js';
+import { presetFingerprint } from '../lib/reasoning.js';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -221,7 +222,7 @@ test('OpenCode V2 registration contract with a fake host (not a real OpenCode E2
     await commands[0].execute();
     assert.equal(provider.reloads,reloadsAfterSetup,'unchanged catalog must not reload');
     assert.equal(propsCalls,2,'loaded models are re-checked on refresh');
-    assert.equal(serverPropsCalls,1,'las props del router se reutilizan durante la sesión');
+    assert.ok(serverPropsCalls > 1,'se vuelve a detectar el servidor en cada refresco');
     assert.equal(reloadCalls,1,'el comando manual recarga las fuentes del router');
     assert.equal(storage.sets,1,'unchanged capabilities must not rewrite the cache');
     assert.equal(toastEvents().length,1);
@@ -317,7 +318,7 @@ const routerReply = (...ids) => ({
   json: async () => ({ data: ids.map(id => ({ id, status: { value: 'unloaded', args: ['-c', '4096'] } })) }),
 });
 
-async function withRouterHost(run, { sse = false, baseURL, storage = new Map() } = {}) {
+async function withRouterHost(run, { sse = false, baseURL, storage = new Map(), configure } = {}) {
   const source = (await readFile(join(root, 'index.js'), 'utf8'))
     .replace("'@opencode/plugin'", "'./test/mock-opencode.js'")
     .replace("'./rpc.js'", "'./test/mock-rpc.js'")
@@ -328,6 +329,7 @@ async function withRouterHost(run, { sse = false, baseURL, storage = new Map() }
     account: 'a', key: 'original', requests: [], publications: [], notices: [],
     list: async () => routerReply('a-model'), storage,
   };
+  configure?.(host);
   const events = [];
   let wake;
   host.emit = async (type, data) => {
@@ -354,7 +356,7 @@ async function withRouterHost(run, { sse = false, baseURL, storage = new Map() }
       connection: {
         active: async () => ({ type: 'credential', id: host.account }),
         resolve: async ({ id }) => ({ type: 'key', key: host.key, metadata: { baseURL: baseURL ?? `http://${id}.invalid` } }),
-        status: async () => {},
+        status: async ({ status }) => { host.connectionStatus = status; },
       },
     },
     provider: {
@@ -404,8 +406,14 @@ async function withRouterHost(run, { sse = false, baseURL, storage = new Map() }
   };
   globalThis.fetch = async (input, request) => {
     const url = new URL(input);
+    if (url.pathname === '/health') {
+      if (host.probeStatus) return { ok:false, status:host.probeStatus };
+      return {ok:true,json:async()=>host.kind === 'strata' ? {service:'strata',model:'shared',family:'qwen4'} : {status:'ok'}};
+    }
     if (url.pathname === '/props' && !url.searchParams.has('model')) {
-      return { ok: true, json: async () => ({ role: 'router' }) };
+      if (host.probeStatus) return { ok:false, status:host.probeStatus };
+      return { ok: true, json: async () => (host.propsKind ?? host.kind) === 'strata'
+        ? { build_info:'Strata 0.1.77', models_autoload:true } : { role:'router' } };
     }
     if (url.pathname === '/models/sse') {
       if (!sse) return { ok: false, status: 404 };
@@ -432,6 +440,161 @@ async function withRouterHost(run, { sse = false, baseURL, storage = new Map() }
     globalThis.fetch = originalFetch;
   }
 }
+
+test('cambia de router a Strata y vuelve usando la misma conexión', async () => {
+  await withRouterHost(async host => {
+    assert.equal(host.publications.at(-1).models[0].id,'a-model');
+    host.kind = 'strata';
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id,'shared');
+    assert.equal(host.publications.at(-1).models[0].limit.context,262144);
+    assert.deepEqual(host.publications.at(-1).models[0].variants.map(v=>v.id),['none','low','medium','high']);
+    host.kind = 'llamacpp';
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id,'a-model');
+  }, {configure: host => {
+    host.kind = 'llamacpp';
+    host.list = async url => {
+      if (url.pathname === '/v1/models') return {ok:true,json:async()=>({data:[{id:'shared',status:{value:'loaded'},context_length:262144,limit:{output:262136}}]})};
+      if (url.pathname === '/props') return {ok:true,json:async()=>({default_generation_settings:{n_ctx:262144},chat_template:'{% if enable_thinking %}',chat_template_caps:{supports_tools:true}})};
+      return routerReply('a-model');
+    };
+  }});
+});
+
+test('retira el catálogo antiguo si el nuevo servidor está identificado pero falla', async () => {
+  await withRouterHost(async host => {
+    host.kind = 'strata';
+    await host.refresh();
+    assert.equal(host.publications.at(-1), undefined);
+    host.failCatalog = false;
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id, 'shared');
+  }, {configure: host => {
+    host.kind = 'llamacpp';
+    host.failCatalog = true;
+    host.list = async url => {
+      if (url.pathname === '/v1/models') return host.failCatalog
+        ? {ok:false,status:503}
+        : {ok:true,json:async()=>({data:[{id:'shared',context_length:8192}]})};
+      return routerReply('a-model');
+    };
+  }});
+});
+
+test('no confunde un catálogo ambiguo con un router si desaparecen las sondas de Strata', async () => {
+  await withRouterHost(async host => {
+    host.kind = 'strata';
+    await host.refresh();
+    assert.equal(host.publications.at(-1), undefined);
+    host.probeStatus = 503;
+    await host.refresh();
+    assert.equal(host.publications.at(-1), undefined);
+  }, {configure:host=>{
+    host.kind='llamacpp';
+    host.list = async url => {
+      if (url.pathname === '/v1/models') return { ok:false, status:503 };
+      return host.probeStatus ? { ok:true, json:async () => ({ data:[] }) } : routerReply('a-model');
+    };
+  }});
+});
+
+test('vuelve a un router antiguo sin sondas después de conectar con Strata', async () => {
+  await withRouterHost(async host => {
+    assert.equal(host.publications.at(-1).models[0].id, 'shared');
+    host.probeStatus = 404;
+    host.list = async () => routerReply('legacy-router-model');
+    await host.refresh();
+    assert.equal(host.publications.at(-1).models[0].id, 'legacy-router-model');
+    assert.ok(host.requests.some(url => url.pathname === '/models' && url.searchParams.get('reload') === '1'));
+  }, { configure:host => {
+    host.kind = 'strata';
+    host.list = async url => url.pathname === '/v1/models'
+      ? { ok:true, json:async () => ({ data:[{ id:'shared', owned_by:'strata', context_length:8192 }] }) }
+      : { ok:false, status:404 };
+  } });
+});
+
+for (const routerProps of [true, false]) {
+  test(`no publica una mezcla de Strata y llama.cpp (${routerProps ? 'sondas' : 'catálogo'})`, async () => {
+    await withRouterHost(async host => {
+      const before = host.publications.length;
+      host.kind = 'strata';
+      if (routerProps) host.propsKind = 'llamacpp';
+      await host.refresh();
+      assert.equal(host.publications.slice(before).some(provider => provider?.models.length), false);
+      if (routerProps) assert.equal(host.publications.at(-1).models[0].id, 'router-model');
+    }, { configure:host => {
+      host.list = async () => ({ ok:true, json:async () => ({ data:[{
+        id:'router-model', owned_by:'llamacpp', status:{ value:'loaded', args:['-c', '4096'] },
+      }] }) });
+    } });
+  });
+}
+
+for (const status of [401, 403]) {
+  test(`marca needs_auth si las sondas dejan de aceptar la credencial de Strata (${status})`, async () => {
+    await withRouterHost(async host => {
+      const before = host.publications.length;
+      host.probeStatus = status;
+      host.list = async () => ({ ok:false, status:status === 403 ? 404 : status });
+      await host.refresh();
+      assert.equal(host.connectionStatus?.status, 'needs_auth');
+      assert.equal(host.publications.length, before);
+    }, { configure:host => {
+      host.kind = 'strata';
+      host.list = async () => ({ ok:true, json:async () => ({ data:[{ id:'shared', context_length:8192 }] }) });
+    } });
+  });
+}
+
+test('Strata no conserva capacidades ni ajustes de muestreo si no puede verificarlos tras un reinicio', async () => {
+  await withRouterHost(async host => {
+    const first = host.publications.at(-1).models[0];
+    assert.equal(first.capabilities.tools, true);
+    assert.ok(first.variants.length);
+    assert.equal((await host.rpc.getOptions()).samplingModels[0].defaults.temperature, 0.15);
+    host.restarted = true;
+    await host.refresh();
+    const current = host.publications.at(-1).models[0];
+    assert.equal(current.limit.context, 32768);
+    assert.equal(current.capabilities.tools, false);
+    assert.deepEqual(current.variants, []);
+    assert.deepEqual((await host.rpc.getOptions()).samplingModels[0].defaults, {});
+  }, { configure:host => {
+    host.kind = 'strata';
+    host.list = async url => {
+      if (url.pathname === '/v1/models') return { ok:true, json:async () => ({ data:[{
+        id:'shared', owned_by:'strata', status:{ value:'loaded' },
+        created:host.restarted ? 2 : 1, context_length:host.restarted ? 32768 : 8192,
+      }] }) };
+      if (host.restarted) return { ok:false, status:404 };
+      return { ok:true, json:async () => ({
+        chat_template:'{% if enable_thinking %}', chat_template_caps:{ supports_tools:true },
+        default_generation_settings:{ params:{ temperature:0.15 } },
+      }) };
+    };
+  } });
+});
+
+test('Strata no hereda capacidades de llama.cpp aunque coincidan URL e ID', async () => {
+  const id = 'shared';
+  const baseURL = 'http://same.invalid/v1';
+  const storage = new Map([['reasoning-cache-v1',{version:1,entries:{
+    [`${baseURL}|${id}`]: {fingerprint:presetFingerprint({id,status:{value:'unloaded'}}),supports:true,levels:['high'],tools:true,capturedAt:1},
+  }}]]);
+  await withRouterHost(async host => {
+    const model = host.publications.at(-1).models[0];
+    assert.equal(model.id,id);
+    assert.equal(model.capabilities.tools,false);
+    assert.deepEqual(model.variants,[]);
+  }, {baseURL,storage,configure:host=>{
+    host.kind='strata';
+    host.list=async url => url.pathname === '/v1/models'
+      ? {ok:true,json:async()=>({data:[{id,status:{value:'unloaded'},context_length:8192}]})}
+      : {ok:false,status:404};
+  }});
+});
 
 test('only llama.cpp compaction changes its actual outgoing HTTP payload', async t => {
   const outgoing = [];

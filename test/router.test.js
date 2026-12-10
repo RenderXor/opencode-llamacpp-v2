@@ -1,6 +1,59 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeBaseURL, routerModelsURL, serverPropsURL, serverSSEURL, parseServerProps, assertRouterRole, flagValue, configuredContext, mapModel, parseRouterCatalog } from '../lib/router.js';
+import * as router from '../lib/router.js';
+
+test('identifica Strata antes que los campos compatibles con el router', () => {
+  assert.equal(router.detectServerKind({service:'strata'}, {models_autoload:true}), 'strata');
+  assert.equal(router.detectServerKind(null, {build_info:'Strata 0.1.77', models_autoload:true}), 'strata');
+  assert.equal(router.detectServerKind(null, {role:'router'}), 'llamacpp');
+  assert.equal(router.detectServerKind({status:'ok'}, null), undefined);
+});
+
+test('las rutas por servidor conservan el prefijo y reload solo afecta al router', () => {
+  const base = 'http://127.0.0.1:8080/proxy/v1';
+  assert.equal(router.serverHealthURL(base), 'http://127.0.0.1:8080/proxy/health');
+  assert.equal(router.serverModelsURL(base, 'strata', {reload:true}), 'http://127.0.0.1:8080/proxy/v1/models');
+  assert.equal(router.serverModelsURL(base, 'llamacpp', {reload:true}), 'http://127.0.0.1:8080/proxy/models?reload=1');
+});
+
+test('mapea límites, modalidades y esfuerzos nativos de Strata', () => {
+  const id = 'qwen4-35b-a3b-gsq-rco-iq3_xxs';
+  const payload = { data: [{ id, status: {value:'loaded'}, limit:{context:262144,output:262136}, meta:{n_ctx:262144}, architecture:{input_modalities:['text'],output_modalities:['text']} }] };
+  const options = { outputTokens:300000, strataModel:{id,family:'qwen4'}, props:{[id]:{nCtx:262144,slots:2}}, caps:{[id]:{tools:true,thinking:true}} };
+  const result = router.parseStrataCatalog(payload, options).models[0];
+  assert.equal(result.context,262144);
+  assert.equal(result.output,262136);
+  assert.deepEqual(result.capabilities.input,['text']);
+  assert.equal(result.capabilities.tools,true);
+  assert.equal(result.compatibility.reasoningField,'reasoning_content');
+  assert.deepEqual(result.variants.map(x=>x.id),['none','low','medium','high']);
+  assert.deepEqual(result.variants[1].settings,{reasoningEffort:'low'});
+  const budgeted = router.parseStrataCatalog(payload,{...options,reasoning:{budgets:{low:1234}}}).models[0];
+  assert.deepEqual(budgeted.variants[1].body,{reasoning_budget_tokens:1234});
+  assert.equal(budgeted.variants[2].body,undefined);
+  assert.equal(router.parseStrataCatalog(payload,{...options,outputTokens:32000}).models[0].output,32000);
+  assert.deepEqual(router.parseStrataCatalog(payload,{...options,reasoning:{enabled:false}}).models[0].variants,[]);
+});
+
+test('Strata acepta catálogo vacío y no inventa capacidades sin propiedades', () => {
+  assert.deepEqual(router.parseStrataCatalog({data:[]}).models,[]);
+  const model = {id:'unknown',context_length:8192,limit:{output:4096}};
+  const result = router.parseStrataCatalog({data:[model]}).models[0];
+  assert.equal(result.context,8192);
+  assert.equal(result.output,4096);
+  assert.equal(result.capabilities.tools,false);
+  assert.deepEqual(result.variants,[]);
+  const unloaded = {...model,status:{value:'unloaded'}};
+  assert.equal(router.parseStrataCatalog({data:[unloaded]}).models.length,0);
+  assert.equal(router.parseStrataCatalog({data:[unloaded]},{autoload:true}).models[0].resident,false);
+});
+
+test('no separa el contexto de Strata por número de slots sin props', () => {
+  const model = {id:'unknown',context_length:8192,status:{value:'loaded'}};
+  const result = router.parseStrataCatalog({data:[model]},{props:{unknown:{slots:2}}}).models[0];
+  assert.equal(result.context,8192);
+});
 
 const fixture = (id, ctx, max=262144, additions={}) => ({
   id, created: 1795341231, status: {
