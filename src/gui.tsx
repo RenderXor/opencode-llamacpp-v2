@@ -4,7 +4,9 @@ import { LlamacppRouter } from '../rpc.js';
 import { OPTION_PAGES, readOptionsSnapshot, toggleLevel } from '../lib/options-menu.js';
 import { SAMPLING_FIELDS } from '../lib/sampling.js';
 import { LANGUAGES, formatError, isLanguage, isMessageKey, resolveLocale, translator } from '../lib/i18n.js';
+import { createRouterEventBus } from '../lib/gui-events.js';
 import {
+  addLevel,
   budgetLevels,
   budgetPatch,
   effectiveValue,
@@ -45,10 +47,12 @@ export default Plugin.define({
 
     const toastVariant = variant => (variant === 'success' || variant === 'error' ? variant : 'default');
 
-    const offs = [];
-    try {
-      const router = rpc();
-      const offToast = router.events.on('toast', event => {
+    const syncLanguage = () => {
+      void rpc().getOptions({}).then(snapshot => setLanguage(snapshot.effective?.language)).catch(() => {});
+    };
+
+    const bus = createRouterEventBus(rpc, {
+      onToast: event => {
         const data = event?.data;
         if (!data || typeof data.message !== 'string') return;
         ctx.toast.show({
@@ -57,14 +61,27 @@ export default Plugin.define({
           variant: toastVariant(data.variant),
           ...(typeof data.duration === 'number' && Number.isFinite(data.duration) ? { duration: data.duration } : {}),
         });
-      });
-      if (typeof offToast === 'function') offs.push(offToast);
-      const offLanguage = router.events.on('language', event => setLanguage(event?.data?.value));
-      if (typeof offLanguage === 'function') offs.push(offLanguage);
-      void rpc().getOptions({}).then(snapshot => setLanguage(snapshot.effective?.language)).catch(() => {});
-    } catch {
-      // Sin servidor todavía: la página reintenta al abrirse.
-    }
+      },
+      onLanguage: event => setLanguage(event?.data?.value),
+      warn: error => console.warn(`[opencode-llamacpp-v2] ${t('eventDeliveryFailed', { detail: formatError(t, error) })}`),
+    });
+    bus.subscribe();
+    syncLanguage();
+
+    // El servidor de fondo puede reiniciar y entrega un cliente nuevo bajo
+    // el mismo id. `ctx.servers` es reactivo: al cambiar la identidad del
+    // cliente builtin se re-suscriben los eventos y se re-sincroniza el idioma.
+    let lastClient;
+    createEffect(() => {
+      const builtin = ctx.servers.list()
+        .map(id => ctx.servers.get(id))
+        .find(server => server?.builtin);
+      const client = builtin?.client;
+      if (!client || client === lastClient) return;
+      lastClient = client;
+      bus.resubscribe();
+      syncLanguage();
+    });
 
     ctx.add(Command, () => ({
       id: 'options',
@@ -93,11 +110,7 @@ export default Plugin.define({
       render: () => <LlamacppSettings ctx={ctx} t={t} locale={locale} setLanguage={setLanguage} />,
     });
 
-    return () => {
-      for (const off of offs) {
-        try { off(); } catch { /* La suscripción anterior puede estar ya cerrada. */ }
-      }
-    };
+    return () => bus.unsubscribe();
   },
 });
 
@@ -174,7 +187,7 @@ function LlamacppSettings(props) {
   const load = async () => {
     setError(undefined);
     try {
-      const next = await readOptionsSnapshot(rpc(), () => ctx.toast.show({
+      const next = await readOptionsSnapshot({ getOptions: input => rpc().getOptions(input) }, () => ctx.toast.show({
         title: 'llama.cpp',
         description: t('pluginLoading'),
         duration: 3000,
@@ -481,7 +494,8 @@ function LlamacppSettings(props) {
                 ctx.toast.show({ title: t('invalidLevel'), description: t('levelCharacters'), variant: 'error', duration: 6000 });
                 return;
               }
-              patch('reasoning.levels', toggleLevel(snap().effective.reasoning.levels, level));
+              const next = addLevel(snap().effective.reasoning.levels, level);
+              if (next) patch('reasoning.levels', next);
             }}
           />
         </ui.SettingsRow>
