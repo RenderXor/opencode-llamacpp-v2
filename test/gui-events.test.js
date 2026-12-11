@@ -70,6 +70,22 @@ test('resubscribe mueve las suscripciones al router nuevo tras reconectar', () =
   assert.deepEqual(second.offs.sort(), ['language', 'toast']);
 });
 
+test('el bus registra también el handler progress si se pasa', () => {
+  const router = fakeRouter();
+  const seen = [];
+  const bus = createRouterEventBus(() => router, {
+    onToast: () => {},
+    onLanguage: () => {},
+    onProgress: event => seen.push(event),
+  });
+  bus.subscribe();
+  assert.equal(typeof router.handlers.get('progress'), 'function');
+  router.handlers.get('progress')({ data: { model: 'm', status: 'loading' } });
+  assert.deepEqual(seen, [{ data: { model: 'm', status: 'loading' } }]);
+  bus.unsubscribe();
+  assert.ok(router.offs.includes('progress'));
+});
+
 test('addLevel añade solo niveles válidos y ausentes', () => {
   assert.deepEqual(addLevel(['low'], 'medium'), ['low', 'medium']);
   assert.equal(addLevel(['low', 'medium'], 'medium'), null);

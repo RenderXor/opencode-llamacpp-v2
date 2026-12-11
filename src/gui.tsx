@@ -1,10 +1,11 @@
 import { createEffect, createSignal, For, onMount, Show } from 'solid-js';
-import { Command, Plugin, SettingsPage } from '@opencode/plugin/gui';
+import { Command, ComposerPill, Plugin, SettingsPage } from '@opencode/plugin/gui';
 import { LlamacppRouter } from '../rpc.js';
 import { OPTION_PAGES, readOptionsSnapshot, toggleLevel } from '../lib/options-menu.js';
 import { SAMPLING_FIELDS } from '../lib/sampling.js';
 import { LANGUAGES, formatError, isLanguage, isMessageKey, resolveLocale, translator } from '../lib/i18n.js';
 import { createRouterEventBus } from '../lib/gui-events.js';
+import { INITIAL_PROGRESS, nextProgress, progressLabel, progressTone } from '../lib/progress-view.js';
 import {
   addLevel,
   budgetLevels,
@@ -52,6 +53,21 @@ export default Plugin.define({
       void rpc().getOptions({}).then(snapshot => setLanguage(snapshot.effective?.language)).catch(() => {});
     };
 
+    const [progress, setProgress] = createSignal({ ...INITIAL_PROGRESS });
+    let hideTimer;
+    const onProgress = event => {
+      const result = nextProgress(progress(), event?.data);
+      if (!result) return;
+      setProgress(result.state);
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = undefined; }
+      if (result.hideDelay) {
+        hideTimer = setTimeout(() => {
+          hideTimer = undefined;
+          setProgress(current => ({ ...current, status: 'idle', value: null }));
+        }, result.hideDelay);
+      }
+    };
+
     const bus = createRouterEventBus(rpc, {
       onToast: event => {
         const data = event?.data;
@@ -64,6 +80,7 @@ export default Plugin.define({
         });
       },
       onLanguage: event => setLanguage(event?.data?.value),
+      onProgress,
       warn: error => console.warn(`[opencode-llamacpp-v2] ${t('eventDeliveryFailed', { detail: formatError(t, error) })}`),
     });
     bus.subscribe();
@@ -111,7 +128,19 @@ export default Plugin.define({
       render: () => <LlamacppSettings ctx={ctx} t={t} locale={locale} setLanguage={setLanguage} />,
     });
 
-    return () => bus.unsubscribe();
+    ctx.add(ComposerPill, {
+      id: 'progress',
+      show: () => {
+        const label = progressLabel(progress(), t);
+        if (!label) return undefined;
+        return { label, title: progress().model || undefined, tone: progressTone(progress()) };
+      },
+    });
+
+    return () => {
+      if (hideTimer) clearTimeout(hideTimer);
+      bus.unsubscribe();
+    };
   },
 });
 
