@@ -152,6 +152,13 @@ function LlamacppSettings(props) {
   const [detected, setDetected] = createSignal([]);
   const [revision, setRevision] = createSignal(0);
   const [view, setView] = createSignal('main');
+  const [openModels, setOpenModels] = createSignal(new Set());
+  const toggleModel = id => setOpenModels(previous => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
 
   const rpc = () => ctx.client.rpc(LlamacppRouter);
   const ui = ctx.ui;
@@ -415,13 +422,17 @@ function LlamacppSettings(props) {
           title={model.name}
           description={unknown ? `${t('unloadedModel')}. ${t('unloadedModelHelp')}` : model.id}
         >
+          <ui.Button size="small" variant="ghost" onClick={() => toggleModel(model.id)}>
+            {openModels().has(model.id) ? t('collapse') : t('expand')}
+          </ui.Button>
           <ui.Button size="small" onClick={() => void runImport(model)}>{t('autocomplete')}</ui.Button>
         </ui.SettingsRow>,
       );
+      const inner = [];
       const modes = model.hasNone ? ['thinking', 'noThinking'] : ['thinking'];
       for (const mode of modes) {
         if (model.hasNone) {
-          rows.push(
+          inner.push(
             <ui.SettingsRow
               title={t(mode === 'thinking' ? 'thinking' : 'noThinking')}
               description={t(mode === 'thinking' ? 'mainProfileHelp' : 'noThinkingHelp')}
@@ -432,7 +443,7 @@ function LlamacppSettings(props) {
           const saved = () => snap().effective.sampling?.[model.id]?.[mode]?.[field];
           const inherited = () => fmtDefault(model.defaults?.[field]);
           const label = field === 'temperature' ? t('temperature') : field;
-          rows.push(
+          inner.push(
             <ui.SettingsRow
               title={label}
               description={saved() !== undefined
@@ -467,6 +478,7 @@ function LlamacppSettings(props) {
           );
         }
       }
+      rows.push(<Show when={openModels().has(model.id)}>{inner}</Show>);
     }
     return <ui.SettingsSection title={t('sampling')}>{rows}</ui.SettingsSection>;
   };
