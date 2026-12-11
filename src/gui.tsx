@@ -131,24 +131,26 @@ export default Plugin.define({
 
     ctx.add(Slot, {
       at: 'window.bottom',
-      render: () => {
-        const state = progress();
-        const label = progressLabel(state, t);
-        if (!label) return null;
-        const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : undefined;
-        return (
-          <div style="display:flex;align-items:center;gap:10px;padding:6px 12px">
-            <span style="white-space:nowrap">{label}</span>
-            {value !== undefined && state.status !== 'failed' && (
-              <div style="flex:1;height:6px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
-                <div
-                  style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
-                />
+      render: () => (
+        <Show when={progressLabel(progress(), t)}>
+          {label => {
+            const state = progress();
+            const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : undefined;
+            return (
+              <div style="display:flex;align-items:center;gap:10px;padding:6px 12px">
+                <span style="white-space:nowrap">{label()}</span>
+                <Show when={value !== undefined && state.status !== 'failed'}>
+                  <div style="flex:1;height:6px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
+                    <div
+                      style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
+                    />
+                  </div>
+                </Show>
               </div>
-            )}
-          </div>
-        );
-      },
+            );
+          }}
+        </Show>
+      ),
     });
 
     return () => {
