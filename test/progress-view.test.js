@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { INITIAL_PROGRESS, nextProgress, progressLabel, progressTone } from '../lib/progress-view.js';
+import { INITIAL_PROGRESS, nextProgress, progressCaption, progressLabel, progressTone } from '../lib/progress-view.js';
 import { translator } from '../lib/i18n.js';
 
 const t = translator('en');
@@ -62,6 +62,18 @@ test('el nombre del modelo se recorta a 22 caracteres en la etiqueta', () => {
     model: 'abcdefghijklmnopqrstuvwxyz0123', status: 'loading', phase: 'load', value: 0,
   });
   assert.equal(progressLabel(result.state, t), 'abcdefghijklmnopqrstu… ░░░░░░░░░░ 0%');
+});
+
+test('progressCaption recorta el modelo a 14 para que la cápsula no trunque el porcentaje', () => {
+  const loading = nextProgress(INITIAL_PROGRESS, {
+    model: 'abcdefghijklmnopqrstuvwxyz0123', status: 'loading', phase: 'load', value: 0.2, current: 'mmproj_model',
+  });
+  assert.equal(progressCaption(loading.state, t), 'abcdefghijklm… 20%');
+  const failed = nextProgress(INITIAL_PROGRESS, { model: 'abcdefghijklmnopqrstuvwxyz0123', status: 'failed', phase: 'load' });
+  assert.equal(progressCaption(failed.state, t), 'abcdefghijklm…: failed to load');
+  const downloading = nextProgress(INITIAL_PROGRESS, { model: 'm', status: 'downloading', phase: 'download' });
+  assert.equal(progressCaption(downloading.state, t), 'm downloading…');
+  assert.equal(progressCaption(INITIAL_PROGRESS, t), null);
 });
 
 test('idle no produce etiqueta', () => {

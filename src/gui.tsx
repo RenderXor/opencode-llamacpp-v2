@@ -5,7 +5,8 @@ import { OPTION_PAGES, readOptionsSnapshot, toggleLevel } from '../lib/options-m
 import { SAMPLING_FIELDS } from '../lib/sampling.js';
 import { LANGUAGES, formatError, isLanguage, isMessageKey, resolveLocale, translator } from '../lib/i18n.js';
 import { createRouterEventBus } from '../lib/gui-events.js';
-import { INITIAL_PROGRESS, nextProgress, progressLabel, progressTone } from '../lib/progress-view.js';
+import { INITIAL_PROGRESS, nextProgress, progressCaption, progressLabel, progressTone } from '../lib/progress-view.js';
+import { progressPercent } from '../lib/progress.js';
 import {
   addLevel,
   budgetLevels,
@@ -131,9 +132,23 @@ export default Plugin.define({
     ctx.add(ComposerPill, {
       id: 'progress',
       show: () => {
-        const label = progressLabel(progress(), t);
+        const label = progressCaption(progress(), t);
         if (!label) return undefined;
         return { label, title: progress().model || undefined, tone: progressTone(progress()) };
+      },
+      menu: () => {
+        const state = progress();
+        const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : 0;
+        return (
+          <div style="min-width:280px;display:flex;flex-direction:column;gap:8px">
+            <div>{progressLabel(state, t)}</div>
+            <div style="height:6px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
+              <div
+                style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:${state.status === 'failed' ? '#f87171' : '#38bdf8'};transition:width .2s ease`}
+              />
+            </div>
+          </div>
+        );
       },
     });
 
