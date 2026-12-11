@@ -194,6 +194,11 @@ function LlamacppSettings(props) {
     return [...byModel.values()].map(model => ({ ...model, name: names.get(model.id) ?? model.name }));
   };
 
+  const detectedModels = snap => {
+    const fromSnapshot = detectedFromSnapshot(snap());
+    return fromSnapshot.length ? fromSnapshot : detected();
+  };
+
   const listDetected = async () => {
     const mapModels = models => (Array.isArray(models) ? models : [])
       .filter(model => model.providerID === 'llama.cpp')
@@ -554,10 +559,12 @@ function LlamacppSettings(props) {
         </ui.SettingsRow>
       </ui.SettingsSection>
       <ui.SettingsSection title={t('modelLevels')} footer={t('modelLevelsHelp')}>
-      <Show when={modelLevelIds(snap(), detected().map(model => model.id)).length > 0} fallback={<ui.SettingsRow title={t('modelLevels')} description={t('noModels')} />}>
-        <For each={() => modelLevelIds(snap(), detected().map(model => model.id))}>
+      <Show when={modelLevelIds(snap(), detectedModels(snap).map(model => model.id)).length === 0}>
+        <ui.SettingsRow title={t('modelLevels')} description={t('noModels')} />
+      </Show>
+        <For each={() => modelLevelIds(snap(), detectedModels(snap).map(model => model.id))}>
           {id => {
-            const names = new Map(detected().map(model => [model.id, model.name]));
+            const names = new Map(detectedModels(snap).map(model => [model.id, model.name]));
             const own = () => (Object.hasOwn(snap().effective.reasoning.models, id)
               ? snap().effective.reasoning.models[id]
               : undefined);
@@ -592,24 +599,31 @@ function LlamacppSettings(props) {
             );
           }}
         </For>
-      </Show>
       </ui.SettingsSection>
     </>
   );
 
-  const budgetsSection = snap => (
-    <ui.SettingsSection title={t('budgets')} footer={t('budgetsHelp')}>
-    <Show when={budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? [])).length > 0} fallback={<ui.SettingsRow title={t('budgets')} description={t('noDetectedVariants')} />}>
-      <For each={() => budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? []))}>
+  const budgetsSection = snap => {
+    const levels = () => budgetLevels(
+      snap().effective.reasoning,
+      detectedModels(snap).flatMap(model => model.variants ?? []),
+    );
+    return (
+      <ui.SettingsSection title={t('budgets')} footer={t('budgetsHelp')}>
+        <Show when={levels().length === 0}>
+          <ui.SettingsRow title={t('budgets')} description={t('noDetectedVariants')} />
+        </Show>
+        <For each={levels}>
         {level => {
           const info = () => {
             const reasoning = snap().effective.reasoning;
             const configured = Object.hasOwn(reasoning.budgets, level) ? reasoning.budgets[level] : undefined;
-            const variants = detected().flatMap(model => model.variants ?? []).filter(variant => variant.id === level);
+            const variants = detectedModels(snap).flatMap(model => model.variants ?? []).filter(variant => variant.id === level);
             const applicable = variants.filter(variant => !variant.thinkingOff);
             const excluded = variants.length - applicable.length;
             const values = [...new Set(applicable.map(({ budget }) => Number.isSafeInteger(budget) && budget > 0 ? budget : undefined))];
             const current = configured ?? (values.length === 1 ? values[0] : undefined);
+            const shown = configured ?? values.find(value => value !== undefined);
             let description;
             if (excluded > 0 && !applicable.length) {
               description = configured === undefined
@@ -624,7 +638,7 @@ function LlamacppSettings(props) {
             } else {
               description = applicable.length ? t('inheritedBudget') : t('budgetUndetected');
             }
-            return { configured, current, description };
+            return { configured, current: shown, description };
           };
           return (
             <ui.SettingsRow title={level} description={info().description}>
@@ -656,10 +670,10 @@ function LlamacppSettings(props) {
             </ui.SettingsRow>
           );
         }}
-      </For>
-    </Show>
-    </ui.SettingsSection>
-  );
+        </For>
+      </ui.SettingsSection>
+    );
+  };
 
   const mainSimple = OPTION_PAGES.main.items.filter(item => item.kind === 'boolean');
   const advancedTopBools = OPTION_PAGES.advanced.items.filter(item =>
