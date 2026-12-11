@@ -72,7 +72,7 @@ El plugin no arranca ni gestiona ninguno de los servidores. Se limita a leer el 
 - Mantiene el último inventario válido de la misma conexión ante fallos temporales.
 - Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
-- Ofrece `/llamacpp-options` para ver y modificar todas las opciones desde la TUI, con overrides por proyecto.
+- Ofrece `/llamacpp-options` para ver y modificar todas las opciones desde la TUI, con overrides por proyecto. En OpenCode Desktop, el mismo comando abre la página de ajustes del plugin con todas las opciones.
 - Permite ajustar el muestreo por modelo y modo, y autocompletarlo desde fichas públicas de Hugging Face.
 - Escucha `GET /models/sse` del router y muestra el progreso de carga o descarga en la TUI.
 
@@ -284,6 +284,7 @@ Los modelos aparecerán en el selector de modelos de OpenCode. Para forzar una a
 - Cada modelo conserva el contexto configurado o el contexto efectivo de la instancia.
 - `/llamacpp-refresh` vuelve a detectar el servidor: en llama.cpp recarga las fuentes con `/models?reload=1`; en Strata consulta `/v1/models` sin cargar ni descargar modelos.
 - `/llamacpp-options` abre un menú con todas las opciones, las aplica en caliente y guarda los cambios por proyecto.
+- En OpenCode Desktop, `/llamacpp-options` (paleta de comandos o menú `/`) abre **Ajustes › Opciones de llama.cpp**, con las mismas secciones: interruptores y selectores para las opciones simples, muestreo por modelo con autocompletado desde Hugging Face, niveles por modelo y límites de tokens de razonamiento. Cada control aplica el cambio al instante y guarda los overrides por proyecto, igual que en la TUI. Si instalas el plugin desde el código fuente, ejecuta antes `npm run build:gui` para generar el bundle de escritorio (`dist/gui-experimental.cjs`).
 - Dentro de `/llamacpp-options`, **Muestreo por modelo** ajusta y autocompleta los parámetros de muestreo de cada perfil.
 - Si el servidor deja de responder temporalmente, se conserva el último inventario válido de la misma conexión.
 - Si el router devuelve un catálogo válido vacío o todos sus modelos se omiten, se retiran los modelos anteriores del selector.
@@ -751,7 +752,7 @@ The plugin does not start or manage either server. It only reads the catalog exp
 - Keeps the last valid inventory for the same connection during temporary failures.
 - Avoids mixing inventories from different connections after switching accounts.
 - Shows a TUI notice when `/llamacpp-refresh` runs.
-- Provides `/llamacpp-options` to view and change every option from the TUI, with per-project overrides.
+- Provides `/llamacpp-options` to view and change every option from the TUI, with per-project overrides. In OpenCode Desktop, the same command opens the plugin's settings page with every option.
 - Lets you turn off reasoning during native session compaction and use the plugin in English or Spanish.
 - Lets you tune per-model, per-mode sampling and autocomplete it from public Hugging Face model cards.
 - Listens to the router's `GET /models/sse` and shows load or download progress in the TUI.
@@ -964,6 +965,7 @@ The models will appear in the OpenCode model selector. To force an update after 
 - Each model keeps the configured context or the effective context of the instance.
 - `/llamacpp-refresh` detects the server again: llama.cpp reloads sources using `/models?reload=1`; Strata queries `/v1/models` without loading or unloading models.
 - `/llamacpp-options` opens a menu with every option, applies changes immediately and saves them per project.
+- In OpenCode Desktop, `/llamacpp-options` (command palette or `/` menu) opens **Settings › llama.cpp options**, with the same sections: switches and selects for the simple options, per-model sampling with Hugging Face autocomplete, per-model levels and reasoning token limits. Every control applies its change immediately and saves per-project overrides, just like in the TUI. If you install the plugin from source, run `npm run build:gui` first to generate the desktop bundle (`dist/gui-experimental.cjs`).
 - Inside `/llamacpp-options`, **Sampling per model** tunes and autocompletes each sampling profile.
 - If the server stops responding temporarily, the last valid inventory for the same connection is kept.
 - If the router returns a valid empty catalog or all its models are skipped, the previous models are removed from the selector.
