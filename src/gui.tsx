@@ -654,7 +654,14 @@ function LlamacppSettings(props) {
                 <ui.SettingsSection>
                   <For each={mainSimple}>{param => boolRow(param, snap)}</For>
                 </ui.SettingsSection>
-                {samplingSections(snap)}
+                <ui.SettingsSection>
+                  <ui.SettingsRow
+                    title={t('sampling')}
+                    description={Object.keys(snap().effective.sampling ?? {}).length ? t('customSettings') : t('serverDefaults')}
+                  >
+                    <ui.Button onClick={() => setView('sampling')}>{t('sampling')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
                 <ui.SettingsSection>
                   {languageRow(snap)}
                   <ui.SettingsRow title={t('advanced')} description={t('advancedHelp')}>
@@ -687,6 +694,14 @@ function LlamacppSettings(props) {
                     </ui.Button>
                   </ui.SettingsRow>
                 </ui.SettingsSection>
+              </Show>
+              <Show when={view() === 'sampling'}>
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={t('sampling')}>
+                    <ui.Button variant="ghost" onClick={() => setView('main')}>← {t('back')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
+                {samplingSections(snap)}
               </Show>
               <Show when={view() === 'advanced'}>
                 <ui.SettingsSection>
