@@ -645,6 +645,13 @@ function LlamacppSettings(props) {
   const advancedNumbers = OPTION_PAGES.advanced.items.filter(item => item.kind === 'number');
   const advancedCache = OPTION_PAGES.advanced.items.find(item => item.key === 'reasoning.cache');
 
+  const refreshDetected = () => void listDetected().then(models => { if (models.length) setDetected(models); });
+
+  const budgetsDescription = snap => {
+    const count = Object.keys(snap().effective.reasoning.budgets ?? {}).length;
+    return count ? t(count === 1 ? 'oneLevel' : 'levelCount', { count }) : t('noBudgets');
+  };
+
   return (
     <ui.SettingsLayout title={t('optionsTitle')} description={t('optionsDescription')}>
       <Show
@@ -721,16 +728,36 @@ function LlamacppSettings(props) {
                   <ui.SettingsRow title={t('advanced')}>
                     <ui.Button variant="ghost" onClick={() => setView('main')}>← {t('back')}</ui.Button>
                   </ui.SettingsRow>
-                </ui.SettingsSection>
-                <ui.SettingsSection>
                   <For each={advancedTopBools}>{param => boolRow(param, snap)}</For>
                 </ui.SettingsSection>
-                {budgetsSection(snap)}
-                {levelsSections(snap)}
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={t('budgets')} description={budgetsDescription(snap)}>
+                    <ui.Button onClick={() => { setView('budgets'); refreshDetected(); }}>{t('budgets')}</ui.Button>
+                  </ui.SettingsRow>
+                  <ui.SettingsRow title={t('fallbackLevels')} description={t('fallbackLevelsHelp')}>
+                    <ui.Button onClick={() => { setView('levels'); refreshDetected(); }}>{t('fallbackLevels')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
                 <ui.SettingsSection>
                   <For each={advancedNumbers}>{param => numberRow(param, snap)}</For>
                   {advancedCache && boolRow(advancedCache, snap)}
                 </ui.SettingsSection>
+              </Show>
+              <Show when={view() === 'budgets'}>
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={t('budgets')}>
+                    <ui.Button variant="ghost" onClick={() => setView('advanced')}>← {t('back')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
+                {budgetsSection(snap)}
+              </Show>
+              <Show when={view() === 'levels'}>
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={t('fallbackLevels')}>
+                    <ui.Button variant="ghost" onClick={() => setView('advanced')}>← {t('back')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
+                {levelsSections(snap)}
               </Show>
             </>
           )}
