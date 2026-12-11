@@ -114,21 +114,21 @@ El servidor llama.cpp puede arrancarse con `--models-dir`, `--models-preset` o a
 
 ## Instalación desde npm
 
-La instalación recomendada es mediante el CLI de OpenCode.
+Elige **una** de las dos formas siguientes; son alternativas y no hay que hacer ambas. Las dos dejan el plugin registrado en `plugins` con la configuración mínima, que es solo el paquete: **no es necesario declarar ninguna opción**, porque todas son opcionales y, si se omiten, se aplican los valores por defecto del código.
 
-### Windows
+### Opción A (recomendada): con el CLI de OpenCode
 
-```powershell
-opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
-```
-
-### Linux
+Ejecuta en PowerShell o en bash:
 
 ```bash
 opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
 ```
 
-Después, añade el plugin en `opencode.jsonc`. **No es necesario declarar ninguna opción**: todas son opcionales y, si se omiten, se aplican los valores por defecto del código. La configuración mínima es solo el paquete:
+`plugin add` instala el paquete y añade automáticamente la entrada `"@renderxor/opencode-llamacpp-v2@latest"` a `plugins` en la configuración global (`%USERPROFILE%\.config\opencode\opencode.jsonc` en Windows, `~/.config/opencode/opencode.jsonc` en Linux). No hay que añadir nada a mano en `opencode.jsonc` en este caso.
+
+### Opción B: entrada manual en `opencode.jsonc`
+
+Si no quieres usar el CLI, **no ejecutes `plugin add`**: añade directamente la entrada a `plugins` en tu `opencode.jsonc` (global o del proyecto). OpenCode instala el paquete si falta al arrancar:
 
 ```jsonc
 {
@@ -136,7 +136,9 @@ Después, añade el plugin en `opencode.jsonc`. **No es necesario declarar ningu
 }
 ```
 
-Ejemplo con todas las opciones disponibles:
+### Opciones
+
+En cualquiera de las dos formas, si quieres opciones distintas de las por defecto, sustituye la cadena anterior por el objeto siguiente. En la opción A, edita así la entrada que ha creado `plugin add`. Ejemplo con todas las opciones disponibles:
 
 ```jsonc
 {
@@ -173,7 +175,7 @@ Ejemplo con todas las opciones disponibles:
 | `reasoning.models` | `{}` | Niveles de reserva por ID de modelo; tienen prioridad sobre `levels`. |
 | `reasoning.budgets` | `{}` | Presupuesto de tokens por nivel. Se envía como `reasoning_budget_tokens`. |
 
-Reinicia OpenCode y abre `/connect` → `llama.cpp`.
+Abre `/connect` → `llama.cpp`. Si el plugin aún no aparece, recarga (`/reload`) o reinicia OpenCode.
 
 ## Instalación manual
 
@@ -761,21 +763,21 @@ The llama.cpp server can be started with `--models-dir`, `--models-preset`, or b
 
 ## Installing from npm
 
-The recommended installation is through the OpenCode CLI.
+Pick **one** of the two ways below; they are alternatives and you do not do both. Both leave the plugin registered in `plugins` with the minimal configuration, which is just the package: **no options are required**, because every option is optional and the code defaults apply when they are omitted.
 
-### Windows
+### Option A (recommended): with the OpenCode CLI
 
-```powershell
-opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
-```
-
-### Linux
+Run this in PowerShell or bash:
 
 ```bash
 opencode plugin add "@renderxor/opencode-llamacpp-v2@latest"
 ```
 
-Then add the plugin to `opencode.jsonc`. **No options are required**: every option is optional and the code defaults apply when omitted. The minimal configuration is just the package:
+`plugin add` installs the package and automatically adds the `"@renderxor/opencode-llamacpp-v2@latest"` entry to `plugins` in the global configuration (`%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows, `~/.config/opencode/opencode.jsonc` on Linux). You do not need to add anything by hand to `opencode.jsonc` in this case.
+
+### Option B: manual entry in `opencode.jsonc`
+
+If you do not want to use the CLI, **do not run `plugin add`**: add the entry directly to `plugins` in your `opencode.jsonc` (global or project-local). OpenCode installs the package at startup if it is missing:
 
 ```jsonc
 {
@@ -783,7 +785,9 @@ Then add the plugin to `opencode.jsonc`. **No options are required**: every opti
 }
 ```
 
-Full example with every available option:
+### Options
+
+In either case, if you want options other than the defaults, replace the string above with the object below. With option A, edit the entry that `plugin add` created like this. Full example with every available option:
 
 ```jsonc
 {
@@ -824,7 +828,7 @@ Full example with every available option:
 | `reasoning.models` | `{}` | Fallback levels per model ID; they take priority over `levels`. |
 | `reasoning.budgets` | `{}` | Token budget per level. It is sent as `reasoning_budget_tokens`. |
 
-Restart OpenCode and open `/connect` → `llama.cpp`.
+Open `/connect` → `llama.cpp`. If the plugin does not appear yet, reload (`/reload`) or restart OpenCode.
 
 ## Manual installation
 
