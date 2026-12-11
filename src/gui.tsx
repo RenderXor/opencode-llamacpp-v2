@@ -1,0 +1,652 @@
+import { createEffect, createSignal, For, onMount, Show } from 'solid-js';
+import { Command, Plugin, SettingsPage } from '@opencode/plugin/gui';
+import { LlamacppRouter } from '../rpc.js';
+import { OPTION_PAGES, readOptionsSnapshot, toggleLevel } from '../lib/options-menu.js';
+import { SAMPLING_FIELDS } from '../lib/sampling.js';
+import { LANGUAGES, formatError, isLanguage, isMessageKey, resolveLocale, translator } from '../lib/i18n.js';
+import {
+  budgetLevels,
+  budgetPatch,
+  effectiveValue,
+  importPlan,
+  isValidLevel,
+  levelsPatch,
+  modelLevelIds,
+  numberPatch,
+  samplingFieldPatch,
+} from '../lib/gui-options-model.js';
+
+const PAGE_ID = 'llamacpp';
+
+/** @param {string} key */
+const rowId = key => key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace('.', '-').toLowerCase();
+
+const SIMPLE_ENTRY_KEYS = [
+  'compaction.reasoning',
+  'language',
+  'strataEnabled',
+  'reasoning.enabled',
+  'maxOutputTokens',
+  'fallbackContext',
+  'refreshIntervalSeconds',
+  'reasoning.cache',
+  'reset',
+];
+
+export default Plugin.define({
+  setup(ctx) {
+    const [language, setLanguageSignal] = createSignal(ctx.options?.language);
+    const setLanguage = value => {
+      if (isLanguage(value)) setLanguageSignal(value);
+    };
+    const locale = () => resolveLocale(language(), ctx.locale.locale());
+    const t = (key, values) => translator(locale())(key, values);
+    const rpc = () => ctx.client.rpc(LlamacppRouter);
+
+    const toastVariant = variant => (variant === 'success' || variant === 'error' ? variant : 'default');
+
+    const offs = [];
+    try {
+      const router = rpc();
+      const offToast = router.events.on('toast', event => {
+        const data = event?.data;
+        if (!data || typeof data.message !== 'string') return;
+        ctx.toast.show({
+          title: typeof data.title === 'string' ? data.title : 'llama.cpp',
+          description: isMessageKey(data.key) ? t(data.key, data.values) : data.message,
+          variant: toastVariant(data.variant),
+          ...(typeof data.duration === 'number' && Number.isFinite(data.duration) ? { duration: data.duration } : {}),
+        });
+      });
+      if (typeof offToast === 'function') offs.push(offToast);
+      const offLanguage = router.events.on('language', event => setLanguage(event?.data?.value));
+      if (typeof offLanguage === 'function') offs.push(offLanguage);
+      void rpc().getOptions({}).then(snapshot => setLanguage(snapshot.effective?.language)).catch(() => {});
+    } catch {
+      // Sin servidor todavía: la página reintenta al abrirse.
+    }
+
+    ctx.add(Command, () => ({
+      id: 'options',
+      title: t('optionsTitle'),
+      description: t('optionsDescription'),
+      keywords: 'llama.cpp sampling reasoning',
+      group: 'llama.cpp',
+      slash: { name: 'llamacpp-options' },
+      run: () => ctx.layout.settings(PAGE_ID),
+    }));
+
+    const paramByKey = key => [...OPTION_PAGES.main.items, ...OPTION_PAGES.advanced.items].find(item => item.key === key);
+
+    ctx.add(SettingsPage, {
+      id: PAGE_ID,
+      icon: 'server',
+      get title() {
+        return t('optionsTitle');
+      },
+      get entries() {
+        return SIMPLE_ENTRY_KEYS.map(key => ({
+          id: rowId(key),
+          title: key === 'reset' ? t('reset') : t(paramByKey(key).label),
+        }));
+      },
+      render: () => <LlamacppSettings ctx={ctx} t={t} locale={locale} setLanguage={setLanguage} />,
+    });
+
+    return () => {
+      for (const off of offs) {
+        try { off(); } catch { /* La suscripción anterior puede estar ya cerrada. */ }
+      }
+    };
+  },
+});
+
+/** @param {{ui:any, label:string, initial:() => string, placeholder?: string, revision: () => number, submitLabel: string, onSubmit:(raw:string)=>void, hasClear?: () => boolean, onClear?: () => void, clearLabel?: string}} props */
+function TextControl(props) {
+  const ui = props.ui;
+  const [text, setText] = createSignal(props.initial());
+  createEffect(() => {
+    props.revision();
+    setText(props.initial());
+  });
+  return (
+    <>
+      <ui.TextInput
+        label={props.label}
+        value={text()}
+        placeholder={props.placeholder}
+        onInput={setText}
+        onSubmit={value => props.onSubmit(value)}
+      />
+      <ui.Button size="small" onClick={() => props.onSubmit(text())}>{props.submitLabel}</ui.Button>
+      <Show when={props.hasClear?.() === true}>
+        <ui.Button size="small" variant="ghost" onClick={() => props.onClear?.()}>{props.clearLabel}</ui.Button>
+      </Show>
+    </>
+  );
+}
+
+function LlamacppSettings(props) {
+  const { ctx, t, locale, setLanguage } = props;
+  const [snapshot, setSnapshotSignal] = createSignal(undefined);
+  const [error, setError] = createSignal(undefined);
+  const [detected, setDetected] = createSignal([]);
+  const [revision, setRevision] = createSignal(0);
+
+  const rpc = () => ctx.client.rpc(LlamacppRouter);
+  const ui = ctx.ui;
+
+  const setSnapshot = next => {
+    setSnapshotSignal(next);
+    setRevision(value => value + 1);
+  };
+
+  const toastError = (key, err) => {
+    ctx.toast.show({
+      title: 'llama.cpp',
+      description: t(key, { detail: formatError(t, err) }),
+      variant: 'error',
+      duration: 8000,
+    });
+  };
+
+  const listDetected = async () => {
+    try {
+      const directory = ctx.sessions.current()?.directory;
+      const res = await ctx.client.model.list(directory ? { location: { directory } } : {});
+      const models = res?.data ?? res ?? [];
+      return (Array.isArray(models) ? models : [])
+        .filter(model => model.providerID === 'llama.cpp')
+        .map(model => ({
+          id: model.id,
+          name: model.name ?? model.id,
+          variants: (model.variants ?? []).map(variant => ({
+            id: variant.id,
+            budget: variant.body?.reasoning_budget_tokens,
+            thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
+          })),
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  const load = async () => {
+    setError(undefined);
+    try {
+      const next = await readOptionsSnapshot(rpc(), () => ctx.toast.show({
+        title: 'llama.cpp',
+        description: t('pluginLoading'),
+        duration: 3000,
+      }));
+      setSnapshot(next);
+      setLanguage(next.effective?.language);
+      setDetected(await listDetected());
+    } catch (err) {
+      setError(err);
+    }
+  };
+
+  onMount(() => void load());
+
+  /** @param {any} request */
+  const apply = async request => {
+    try {
+      if (request.operation !== 'reset') {
+        ctx.toast.show({ title: 'llama.cpp', description: t('applyingOptions'), duration: 1500 });
+      }
+      const result = await rpc().applyOptions(request);
+      setSnapshot(result.snapshot);
+      setLanguage(result.snapshot.effective?.language);
+      const pending = result.application === 'pending';
+      const key = request.operation === 'reset'
+        ? (pending ? 'optionsResetPending' : 'optionsReset')
+        : (pending ? 'optionsSavedPending' : 'optionsApplied');
+      ctx.toast.show({
+        title: 'llama.cpp',
+        description: t(key),
+        variant: pending ? 'default' : 'success',
+        duration: pending ? 5000 : 2500,
+      });
+    } catch (err) {
+      toastError('saveOptionsError', err);
+    }
+  };
+
+  const patch = (path, value, key) => {
+    void apply(key === undefined
+      ? { operation: 'patch', path, value }
+      : { operation: 'patch', path, key, value });
+  };
+
+  const boolRow = (param, snap) => (
+    <ui.SettingsRow
+      id={rowId(param.key)}
+      title={t(param.label)}
+      description={param.help ? t(param.help) : undefined}
+    >
+      <ui.Switch
+        label={t(param.label)}
+        hideLabel
+        checked={effectiveValue(snap(), param.key) === true}
+        onChange={value => patch(param.key, value)}
+      />
+    </ui.SettingsRow>
+  );
+
+  const numberRow = (param, snap) => (
+    <ui.SettingsRow
+      id={rowId(param.key)}
+      title={t(param.label)}
+      description={param.help ? t(param.help) : t('numberRange', { min: param.min, max: param.max })}
+    >
+      <TextControl ui={ui}
+        label={t(param.label)}
+        revision={revision}
+        initial={() => String(effectiveValue(snap(), param.key) ?? '')}
+        placeholder={String(param.min)}
+        submitLabel={t('save')}
+        onSubmit={raw => {
+          const result = numberPatch(param, raw);
+          if (result.error) {
+            ctx.toast.show({ title: 'llama.cpp', description: t('invalidValue', { value: raw }), variant: 'error', duration: 6000 });
+            return;
+          }
+          patch(param.key, result.value);
+        }}
+      />
+    </ui.SettingsRow>
+  );
+
+  const languageRow = snap => (
+    <ui.SettingsRow id={rowId('language')} title={t('language')}>
+      <ui.Select
+        label={t('language')}
+        options={[
+          { value: 'auto', label: t('automatic') },
+          ...LANGUAGES.map(value => ({ value, label: new Intl.DisplayNames(locale(), { type: 'language' }).of(value) })),
+        ]}
+        value={effectiveValue(snap(), 'language')}
+        onChange={value => patch('language', value)}
+      />
+    </ui.SettingsRow>
+  );
+
+  const fmtDefault = value => (typeof value === 'number' ? Number(value.toPrecision(7)) : value);
+
+  const runImport = async model => {
+    let recommendation;
+    try {
+      recommendation = await rpc().getSamplingRecommendations({ model: model.id });
+    } catch (err) {
+      ctx.toast.show({ title: 'llama.cpp', description: `${t('searchCardError')}: ${formatError(t, err)}`, variant: 'error', duration: 8000 });
+      return;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = snapshot();
+      const profiles = current?.effective.sampling?.[model.id];
+      const plan = importPlan(model, recommendation, profiles, current?.overrides?.sampling?.[model.id]);
+      if (!Object.keys(plan.recommended).length) {
+        const searched = recommendation.sources?.length
+          ? t('searchedCards', { sources: recommendation.sources.map(source => `- ${source}`).join('\n') })
+          : t('cardNotFound');
+        await ctx.dialogs.alert({
+          title: t('noRecommendations'),
+          description: `${searched}\n${t('noClearValues')}`,
+        });
+        if (attempt === 1) return;
+        const source = await ctx.dialogs.prompt({
+          title: t('modelCard'),
+          placeholder: recommendation.candidates?.[0]?.repo ?? '',
+        });
+        if (!source?.trim()) return;
+        try {
+          recommendation = await rpc().getSamplingRecommendations({ model: model.id, source: source.trim() });
+        } catch (err) {
+          ctx.toast.show({ title: 'llama.cpp', description: `${t('readCardError')}: ${formatError(t, err)}`, variant: 'error', duration: 8000 });
+          return;
+        }
+        continue;
+      }
+
+      const modes = model.hasNone ? ['thinking', 'noThinking'] : ['thinking'];
+      const sources = recommendation.sources?.length ? recommendation.sources : ['Hugging Face'];
+      const method = recommendation.method === 'assistant'
+        ? t('extractedBy', { model: recommendation.assistant ?? t('activeModel') })
+        : t(recommendation.method === 'mixed' ? 'cardAndModel' : 'officialCard');
+      const fields = Object.keys(SAMPLING_FIELDS).filter(field =>
+        Object.values(plan.recommended).some(values => Object.hasOwn(values, field)));
+      const hasNew = Object.values(plan.additions).some(values => Object.keys(values).length);
+      const cell = (mode, field) => {
+        const value = plan.recommended[mode]?.[field];
+        if (value === undefined) return '—';
+        return `${Number(value.toPrecision(7))}${hasNew && plan.additions[mode]?.[field] === undefined ? ' *' : ''}`;
+      };
+      const rows = [
+        [t('parameter'), ...modes.map(mode => t(mode))],
+        ...fields.map(field => [field === 'temperature' ? t('temperature') : field, ...modes.map(mode => cell(mode, field))]),
+      ];
+      const widths = rows[0].map((_, index) => Math.max(...rows.map(row => row[index].length)));
+      const table = rows.map(row => row.map((text, index) => text.padEnd(widths[index])).join('  ').trimEnd());
+      const newFields = Object.values(plan.additions).reduce((total, values) => total + Object.keys(values).length, 0);
+      const totalFields = Object.values(plan.recommended).reduce((total, values) => total + Object.keys(values).length, 0);
+      const footer = !newFields
+        ? t('allFieldsConfigured')
+        : t(newFields === 1 ? 'addOneField' : 'addFields', { count: newFields }) + (newFields < totalFields ? t('configuredMarker') : '');
+      const repository = source => String(source).replace(/^https:\/\/huggingface\.co\//, '');
+      await ctx.dialogs.alert({
+        title: t('recommendations'),
+        description: [
+          `${method} · ${t(sources.length === 1 ? 'oneSource' : 'sourceCount', { count: sources.length })}`,
+          ...sources.map(source => `- ${repository(source)}`),
+          '',
+          ...table,
+          '',
+          footer,
+        ].join('\n'),
+      });
+
+      const options = [];
+      if (Object.keys(plan.additions).length) {
+        options.push({ title: t('onlyNewFields'), value: 'apply', description: t('keepConfigured') });
+      }
+      options.push(
+        { title: t('replaceWithRecommendations'), value: 'replace', description: t('overwriteConfigured') },
+        { title: t('tryAnotherCard'), value: 'source' },
+        { title: t('cancel'), value: 'cancel' },
+      );
+      const choice = await ctx.dialogs.select({ title: t('applyRecommendations'), options });
+      if (choice === 'apply' && Object.keys(plan.additions).length) {
+        patch('sampling.import', plan.additions, model.id);
+        return;
+      }
+      if (choice === 'replace') {
+        patch('sampling.replace', plan.recommended, model.id);
+        return;
+      }
+      if (choice !== 'source' || attempt === 1) return;
+      const source = await ctx.dialogs.prompt({
+        title: t('modelCard'),
+        placeholder: recommendation.candidates?.[0]?.repo ?? '',
+      });
+      if (!source?.trim()) return;
+      try {
+        recommendation = await rpc().getSamplingRecommendations({ model: model.id, source: source.trim() });
+      } catch (err) {
+        ctx.toast.show({ title: 'llama.cpp', description: `${t('readCardError')}: ${formatError(t, err)}`, variant: 'error', duration: 8000 });
+        return;
+      }
+    }
+  };
+
+  const samplingSections = snap => (
+    <For each={() => snap().samplingModels ?? []}>
+      {model => {
+        const unknown = !model.hasNone && !model.resident && !Object.keys(model.defaults ?? {}).length;
+        const modes = model.hasNone ? ['thinking', 'noThinking'] : ['thinking'];
+        return (
+          <>
+            <Show when={unknown}>
+              <ui.SettingsSection>
+                <ui.SettingsRow title={model.name} description={`${t('unloadedModel')}. ${t('unloadedModelHelp')}`}>
+                  <ui.Button size="small" onClick={() => void runImport(model)}>{t('autocomplete')}</ui.Button>
+                </ui.SettingsRow>
+              </ui.SettingsSection>
+            </Show>
+            <For each={modes}>
+              {mode => (
+                <ui.SettingsSection
+                  title={model.hasNone ? `${model.name} · ${t(mode === 'thinking' ? 'thinking' : 'noThinking')}` : model.name}
+                >
+                  <Show when={mode === 'thinking' && !unknown}>
+                    <ui.SettingsRow title={t('autocomplete')}>
+                      <ui.Button size="small" onClick={() => void runImport(model)}>{t('autocomplete')}</ui.Button>
+                    </ui.SettingsRow>
+                  </Show>
+                  <For each={Object.keys(SAMPLING_FIELDS)}>
+                    {field => {
+                      const saved = () => snap().effective.sampling?.[model.id]?.[mode]?.[field];
+                      const inherited = () => fmtDefault(model.defaults?.[field]);
+                      const label = field === 'temperature' ? t('temperature') : field;
+                      return (
+                        <ui.SettingsRow
+                          title={label}
+                          description={saved() !== undefined
+                            ? `${saved()} · ${t('modified')}`
+                            : inherited() !== undefined ? `${inherited()} · ${t('server')}` : t('defaultUnavailable')}
+                        >
+                          <TextControl ui={ui}
+                            label={label}
+                            revision={revision}
+                            initial={() => String(saved() ?? '')}
+                            placeholder={inherited() !== undefined ? String(inherited()) : undefined}
+                            submitLabel={t('save')}
+                            clearLabel={t('clear')}
+                            hasClear={() => saved() !== undefined}
+                            onClear={() => patch('sampling', { mode, field, value: null }, model.id)}
+                            onSubmit={raw => {
+                              const result = samplingFieldPatch(raw, field, saved(), typeof inherited() === 'number' ? inherited() : undefined);
+                              if (result.error) {
+                                ctx.toast.show({
+                                  title: t('invalidParameter'),
+                                  description: t('invalidFieldValue', { field: label, value: raw }),
+                                  variant: 'error',
+                                  duration: 6000,
+                                });
+                                return;
+                              }
+                              if (result.noop) return;
+                              patch('sampling', { mode, field, value: result.value }, model.id);
+                            }}
+                          />
+                        </ui.SettingsRow>
+                      );
+                    }}
+                  </For>
+                </ui.SettingsSection>
+              )}
+            </For>
+          </>
+        );
+      }}
+    </For>
+  );
+
+  const levelsSections = snap => (
+    <>
+      <ui.SettingsSection title={t('globalLevels')} footer={t('globalLevelsHelp')}>
+        <For each={() => snap().effective.reasoning.levels ?? []}>
+          {level => (
+            <ui.SettingsRow title={level}>
+              <ui.Button
+                size="small"
+                variant="ghost"
+                onClick={() => patch('reasoning.levels', toggleLevel(snap().effective.reasoning.levels, level))}
+              >
+                {t('remove')}
+              </ui.Button>
+            </ui.SettingsRow>
+          )}
+        </For>
+        <ui.SettingsRow title={t('addLevel')}>
+          <TextControl ui={ui}
+            label={t('newLevel')}
+            revision={revision}
+            initial={() => ''}
+            placeholder="medium"
+            submitLabel={t('addLevel')}
+            onSubmit={raw => {
+              const level = String(raw).trim();
+              if (!isValidLevel(level)) {
+                ctx.toast.show({ title: t('invalidLevel'), description: t('levelCharacters'), variant: 'error', duration: 6000 });
+                return;
+              }
+              patch('reasoning.levels', toggleLevel(snap().effective.reasoning.levels, level));
+            }}
+          />
+        </ui.SettingsRow>
+      </ui.SettingsSection>
+      <ui.SettingsSection title={t('modelLevels')} footer={t('modelLevelsHelp')}>
+        <For each={() => modelLevelIds(snap(), detected().map(model => model.id))}>
+          {id => {
+            const names = new Map(detected().map(model => [model.id, model.name]));
+            const own = () => (Object.hasOwn(snap().effective.reasoning.models, id)
+              ? snap().effective.reasoning.models[id]
+              : undefined);
+            return (
+              <ui.SettingsRow
+                title={names.get(id) ?? id}
+                description={own() !== undefined
+                  ? t('modelLevelOverride', { levels: own().join(', ') || t('none') })
+                  : t('inherited')}
+              >
+                <TextControl ui={ui}
+                  label={names.get(id) ?? id}
+                  revision={revision}
+                  initial={() => own()?.join(', ') ?? ''}
+                  placeholder={(snap().effective.reasoning.levels ?? []).join(', ')}
+                  submitLabel={t('save')}
+                  clearLabel={t('clear')}
+                  hasClear={() => own() !== undefined}
+                  onClear={() => patch('reasoning.models', null, id)}
+                  onSubmit={raw => {
+                    const result = levelsPatch(raw);
+                    if (result.error) {
+                      ctx.toast.show({ title: t('invalidLevel'), description: t('levelCharacters'), variant: 'error', duration: 6000 });
+                      return;
+                    }
+                    const seed = own() ?? snap().effective.reasoning.levels;
+                    if (result.value.length === seed.length && result.value.every((level, index) => level === seed[index])) return;
+                    patch('reasoning.models', result.value.length ? result.value : null, id);
+                  }}
+                />
+              </ui.SettingsRow>
+            );
+          }}
+        </For>
+      </ui.SettingsSection>
+    </>
+  );
+
+  const budgetsSection = snap => (
+    <ui.SettingsSection title={t('budgets')} footer={t('budgetsHelp')}>
+      <For each={() => budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? []))}>
+        {level => {
+          const info = () => {
+            const reasoning = snap().effective.reasoning;
+            const configured = Object.hasOwn(reasoning.budgets, level) ? reasoning.budgets[level] : undefined;
+            const variants = detected().flatMap(model => model.variants ?? []).filter(variant => variant.id === level);
+            const applicable = variants.filter(variant => !variant.thinkingOff);
+            const excluded = variants.length - applicable.length;
+            const values = [...new Set(applicable.map(({ budget }) => Number.isSafeInteger(budget) && budget > 0 ? budget : undefined))];
+            const current = configured ?? (values.length === 1 ? values[0] : undefined);
+            let description;
+            if (excluded > 0 && !applicable.length) {
+              description = configured === undefined
+                ? t('budgetNotApplicable')
+                : t('budgetInactiveOverride', { count: configured });
+            } else if (configured !== undefined) {
+              description = `${t('tokens', { count: configured })} · ${t('configured')}`;
+            } else if (current !== undefined) {
+              description = `${t('tokens', { count: current })} · ${t('default')}`;
+            } else if (values.length > 1) {
+              description = t('budgetPerModel', { budgets: values.map(value => value === undefined ? t('inheritedBudgetInline') : t('tokens', { count: value })).join(' / ') });
+            } else {
+              description = applicable.length ? t('inheritedBudget') : t('budgetUndetected');
+            }
+            return { configured, current, description };
+          };
+          return (
+            <ui.SettingsRow title={level} description={info().description}>
+              <TextControl ui={ui}
+                label={t('tokensFor', { level })}
+                revision={revision}
+                initial={() => String(info().current ?? '')}
+                placeholder="4096"
+                submitLabel={t('save')}
+                clearLabel={t('clear')}
+                hasClear={() => info().configured !== undefined}
+                onClear={() => patch('reasoning.budgets', null, level)}
+                onSubmit={raw => {
+                  const { current, configured } = info();
+                  const result = budgetPatch(raw, current, configured);
+                  if (result.error) {
+                    ctx.toast.show({
+                      title: t('invalidBudget'),
+                      description: t('invalidValue', { value: raw }),
+                      variant: 'error',
+                      duration: 6000,
+                    });
+                    return;
+                  }
+                  if (result.noop) return;
+                  patch('reasoning.budgets', result.value, level);
+                }}
+              />
+            </ui.SettingsRow>
+          );
+        }}
+      </For>
+    </ui.SettingsSection>
+  );
+
+  const mainSimple = OPTION_PAGES.main.items.filter(item => item.kind === 'boolean');
+  const advancedSimple = OPTION_PAGES.advanced.items.filter(item =>
+    item.kind === 'boolean' || item.kind === 'number');
+
+  return (
+    <ui.SettingsLayout title={t('optionsTitle')} description={t('optionsDescription')}>
+      <Show
+        when={!error()}
+        fallback={
+          <ui.SettingsSection title={t('readOptionsError', { detail: formatError(t, error()), hint: '' })}>
+            <ui.SettingsRow title={t('optionsTitle')}>
+              <ui.Button onClick={() => void load()}>{t('retry')}</ui.Button>
+            </ui.SettingsRow>
+          </ui.SettingsSection>
+        }
+      >
+        <Show
+          when={snapshot()}
+          fallback={<ui.Loader />}
+        >
+          {snap => (
+            <>
+              <ui.SettingsSection title={t('optionsTitle')}>
+                <For each={mainSimple}>{param => boolRow(param, snap)}</For>
+                {languageRow(snap)}
+              </ui.SettingsSection>
+              {samplingSections(snap)}
+              <ui.SettingsSection title={t('advanced')}>
+                <For each={advancedSimple}>
+                  {param => (param.kind === 'number' ? numberRow(param, snap) : boolRow(param, snap))}
+                </For>
+              </ui.SettingsSection>
+              {levelsSections(snap)}
+              {budgetsSection(snap)}
+              <ui.SettingsSection>
+                <ui.SettingsRow id={rowId('reset')} title={t('reset')} description={t('resetDescription')}>
+                  <ui.Button
+                    variant="danger"
+                    onClick={async () => {
+                      const confirmed = await ctx.dialogs.confirm({
+                        title: t('reset'),
+                        description: t('resetConfirm'),
+                        confirm: t('resetAction'),
+                        cancel: t('cancel'),
+                        danger: true,
+                      });
+                      if (confirmed) void apply({ operation: 'reset' });
+                    }}
+                  >
+                    {t('resetAction')}
+                  </ui.Button>
+                </ui.SettingsRow>
+              </ui.SettingsSection>
+            </>
+          )}
+        </Show>
+      </Show>
+    </ui.SettingsLayout>
+  );
+}
