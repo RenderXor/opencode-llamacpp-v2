@@ -74,7 +74,7 @@ El plugin no arranca ni gestiona ninguno de los servidores. Se limita a leer el 
 - Muestra un aviso en la TUI al ejecutar `/llamacpp-refresh`.
 - Ofrece `/llamacpp-options` para ver y modificar todas las opciones desde la TUI, con overrides por proyecto. En OpenCode Desktop, el mismo comando abre la página de ajustes del plugin con todas las opciones.
 - Permite ajustar el muestreo por modelo y modo, y autocompletarlo desde fichas públicas de Hugging Face.
-- Escucha `GET /models/sse` del router y muestra el progreso de carga o descarga en la TUI y, en OpenCode Desktop, como pastilla sobre el editor de la sesión.
+- Escucha `GET /models/sse` del router y muestra el progreso de carga o descarga en la TUI y, en OpenCode Desktop, en la tira inferior de la ventana con la barra a todo ancho.
 
 ## Cómo funciona
 
@@ -755,7 +755,7 @@ The plugin does not start or manage either server. It only reads the catalog exp
 - Provides `/llamacpp-options` to view and change every option from the TUI, with per-project overrides. In OpenCode Desktop, the same command opens the plugin's settings page with every option.
 - Lets you turn off reasoning during native session compaction and use the plugin in English or Spanish.
 - Lets you tune per-model, per-mode sampling and autocomplete it from public Hugging Face model cards.
-- Listens to the router's `GET /models/sse` and shows load or download progress in the TUI and, in OpenCode Desktop, as a pill above the session composer.
+- Listens to the router's `GET /models/sse` and shows load or download progress in the TUI and, in OpenCode Desktop, in the window's bottom strip with a full-width bar.
 
 ## How it works
 

@@ -1,11 +1,11 @@
 import { createEffect, createSignal, For, onMount, Show } from 'solid-js';
-import { Command, ComposerPill, Plugin, SettingsPage } from '@opencode/plugin/gui';
+import { Command, Plugin, SettingsPage, Slot } from '@opencode/plugin/gui';
 import { LlamacppRouter } from '../rpc.js';
 import { OPTION_PAGES, readOptionsSnapshot, toggleLevel } from '../lib/options-menu.js';
 import { SAMPLING_FIELDS } from '../lib/sampling.js';
 import { LANGUAGES, formatError, isLanguage, isMessageKey, resolveLocale, translator } from '../lib/i18n.js';
 import { createRouterEventBus } from '../lib/gui-events.js';
-import { INITIAL_PROGRESS, nextProgress, progressCaption, progressLabel, progressTone } from '../lib/progress-view.js';
+import { INITIAL_PROGRESS, nextProgress, progressLabel } from '../lib/progress-view.js';
 import { progressPercent } from '../lib/progress.js';
 import {
   addLevel,
@@ -129,24 +129,23 @@ export default Plugin.define({
       render: () => <LlamacppSettings ctx={ctx} t={t} locale={locale} setLanguage={setLanguage} />,
     });
 
-    ctx.add(ComposerPill, {
-      id: 'progress',
-      show: () => {
-        const label = progressCaption(progress(), t);
-        if (!label) return undefined;
-        return { label, title: progress().model || undefined, tone: progressTone(progress()) };
-      },
-      menu: () => {
+    ctx.add(Slot, {
+      at: 'window.bottom',
+      render: () => {
         const state = progress();
-        const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : 0;
+        const label = progressLabel(state, t);
+        if (!label) return null;
+        const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : undefined;
         return (
-          <div style="min-width:280px;display:flex;flex-direction:column;gap:8px">
-            <div>{progressLabel(state, t)}</div>
-            <div style="height:6px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
-              <div
-                style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:${state.status === 'failed' ? '#f87171' : '#38bdf8'};transition:width .2s ease`}
-              />
-            </div>
+          <div style="display:flex;align-items:center;gap:10px;padding:6px 12px">
+            <span style="white-space:nowrap">{label}</span>
+            {value !== undefined && state.status !== 'failed' && (
+              <div style="flex:1;height:6px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
+                <div
+                  style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
+                />
+              </div>
+            )}
           </div>
         );
       },
