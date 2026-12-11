@@ -526,7 +526,7 @@ function LlamacppSettings(props) {
   const levelsSections = snap => (
     <>
       <ui.SettingsSection title={t('globalLevels')} footer={t('globalLevelsHelp')}>
-        <For each={() => snap().effective.reasoning.levels ?? []}>
+        <For each={snap().effective.reasoning.levels ?? []}>
           {level => (
             <ui.SettingsRow title={level}>
               <ui.Button
@@ -562,7 +562,7 @@ function LlamacppSettings(props) {
       <Show when={modelLevelIds(snap(), detectedModels(snap).map(model => model.id)).length === 0}>
         <ui.SettingsRow title={t('modelLevels')} description={t('noModels')} />
       </Show>
-        <For each={() => modelLevelIds(snap(), detectedModels(snap).map(model => model.id))}>
+        <For each={modelLevelIds(snap(), detectedModels(snap).map(model => model.id))}>
           {id => {
             const names = new Map(detectedModels(snap).map(model => [model.id, model.name]));
             const own = () => (Object.hasOwn(snap().effective.reasoning.models, id)
@@ -604,13 +604,13 @@ function LlamacppSettings(props) {
   );
 
   const budgetsSection = snap => {
-    const levels = () => budgetLevels(
+    const levels = budgetLevels(
       snap().effective.reasoning,
       detectedModels(snap).flatMap(model => model.variants ?? []),
     );
     return (
       <ui.SettingsSection title={t('budgets')} footer={t('budgetsHelp')}>
-        <Show when={levels().length === 0}>
+        <Show when={levels.length === 0}>
           <ui.SettingsRow title={t('budgets')} description={t('noDetectedVariants')} />
         </Show>
         <For each={levels}>
