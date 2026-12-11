@@ -8,12 +8,14 @@
   "exports": {
     ".": "./index.js",
     "./rpc": "./rpc.js",
-    "./tui": "./tui.js"
+    "./tui": "./tui.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
   },
   "files": [
     "index.js",
     "rpc.js",
     "tui.js",
+    "dist/gui-experimental.cjs",
     "lib/",
     "README.md"
   ],
@@ -36,11 +38,24 @@
     "solid-js": ">=1.9.0"
   },
   "peerDependenciesMeta": {
-    "@opentui/core": { "optional": true },
-    "@opentui/solid": { "optional": true },
-    "solid-js": { "optional": true }
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:gui": "vite build",
+    "prepublishOnly": "npm run build:gui"
+  },
+  "devDependencies": {
+    "solid-js": "^1.9.20",
+    "vite": "^8.4.2",
+    "vite-plugin-solid": "^2.11.17"
   }
 }
