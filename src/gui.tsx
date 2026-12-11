@@ -123,19 +123,25 @@ function TextControl(props) {
     setText(props.initial());
   });
   return (
-    <>
-      <ui.TextInput
-        label={props.label}
-        value={text()}
-        placeholder={props.placeholder}
-        onInput={setText}
-        onSubmit={value => props.onSubmit(value)}
-      />
-      <ui.Button size="small" onClick={() => props.onSubmit(text())}>{props.submitLabel}</ui.Button>
+    <div style="display:flex;align-items:center;gap:8px;min-width:0">
+      <div style="width:190px;flex:none">
+        <ui.TextInput
+          label={props.label}
+          value={text()}
+          placeholder={props.placeholder}
+          onInput={setText}
+          onSubmit={value => props.onSubmit(value)}
+        />
+      </div>
+      <span style="flex:none">
+        <ui.Button size="small" onClick={() => props.onSubmit(text())}>{props.submitLabel}</ui.Button>
+      </span>
       <Show when={props.hasClear?.() === true}>
-        <ui.Button size="small" variant="ghost" onClick={() => props.onClear?.()}>{props.clearLabel}</ui.Button>
+        <span style="flex:none">
+          <ui.Button size="small" variant="ghost" onClick={() => props.onClear?.()}>{props.clearLabel}</ui.Button>
+        </span>
       </Show>
-    </>
+    </div>
   );
 }
 
@@ -145,6 +151,7 @@ function LlamacppSettings(props) {
   const [error, setError] = createSignal(undefined);
   const [detected, setDetected] = createSignal([]);
   const [revision, setRevision] = createSignal(0);
+  const [view, setView] = createSignal('main');
 
   const rpc = () => ctx.client.rpc(LlamacppRouter);
   const ui = ctx.ui;
@@ -500,6 +507,7 @@ function LlamacppSettings(props) {
           />
         </ui.SettingsRow>
       </ui.SettingsSection>
+      <Show when={modelLevelIds(snap(), detected().map(model => model.id)).length > 0}>
       <ui.SettingsSection title={t('modelLevels')} footer={t('modelLevelsHelp')}>
         <For each={() => modelLevelIds(snap(), detected().map(model => model.id))}>
           {id => {
@@ -539,10 +547,12 @@ function LlamacppSettings(props) {
           }}
         </For>
       </ui.SettingsSection>
+      </Show>
     </>
   );
 
   const budgetsSection = snap => (
+    <Show when={budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? [])).length > 0}>
     <ui.SettingsSection title={t('budgets')} footer={t('budgetsHelp')}>
       <For each={() => budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? []))}>
         {level => {
@@ -602,11 +612,14 @@ function LlamacppSettings(props) {
         }}
       </For>
     </ui.SettingsSection>
+    </Show>
   );
 
   const mainSimple = OPTION_PAGES.main.items.filter(item => item.kind === 'boolean');
-  const advancedSimple = OPTION_PAGES.advanced.items.filter(item =>
-    item.kind === 'boolean' || item.kind === 'number');
+  const advancedTopBools = OPTION_PAGES.advanced.items.filter(item =>
+    item.kind === 'boolean' && item.key !== 'reasoning.cache');
+  const advancedNumbers = OPTION_PAGES.advanced.items.filter(item => item.kind === 'number');
+  const advancedCache = OPTION_PAGES.advanced.items.find(item => item.key === 'reasoning.cache');
 
   return (
     <ui.SettingsLayout title={t('optionsTitle')} description={t('optionsDescription')}>
@@ -626,37 +639,53 @@ function LlamacppSettings(props) {
         >
           {snap => (
             <>
-              <ui.SettingsSection title={t('optionsTitle')}>
-                <For each={mainSimple}>{param => boolRow(param, snap)}</For>
-                {languageRow(snap)}
-              </ui.SettingsSection>
-              {samplingSections(snap)}
-              <ui.SettingsSection title={t('advanced')}>
-                <For each={advancedSimple}>
-                  {param => (param.kind === 'number' ? numberRow(param, snap) : boolRow(param, snap))}
-                </For>
-              </ui.SettingsSection>
-              {levelsSections(snap)}
-              {budgetsSection(snap)}
-              <ui.SettingsSection>
-                <ui.SettingsRow id={rowId('reset')} title={t('reset')} description={t('resetDescription')}>
-                  <ui.Button
-                    variant="danger"
-                    onClick={async () => {
-                      const confirmed = await ctx.dialogs.confirm({
-                        title: t('reset'),
-                        description: t('resetConfirm'),
-                        confirm: t('resetAction'),
-                        cancel: t('cancel'),
-                        danger: true,
-                      });
-                      if (confirmed) void apply({ operation: 'reset' });
-                    }}
-                  >
-                    {t('resetAction')}
-                  </ui.Button>
-                </ui.SettingsRow>
-              </ui.SettingsSection>
+              <Show when={view() === 'main'}>
+                <ui.SettingsSection>
+                  <For each={mainSimple}>{param => boolRow(param, snap)}</For>
+                  {languageRow(snap)}
+                </ui.SettingsSection>
+                {samplingSections(snap)}
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={t('advanced')} description={t('advancedHelp')}>
+                    <ui.Button onClick={() => setView('advanced')}>{t('advanced')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
+                <ui.SettingsSection>
+                  <ui.SettingsRow id={rowId('reset')} title={t('reset')} description={t('resetDescription')}>
+                    <ui.Button
+                      variant="danger"
+                      onClick={async () => {
+                        const confirmed = await ctx.dialogs.confirm({
+                          title: t('reset'),
+                          description: t('resetConfirm'),
+                          confirm: t('resetAction'),
+                          cancel: t('cancel'),
+                          danger: true,
+                        });
+                        if (confirmed) void apply({ operation: 'reset' });
+                      }}
+                    >
+                      {t('resetAction')}
+                    </ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
+              </Show>
+              <Show when={view() === 'advanced'}>
+                <ui.SettingsSection>
+                  <ui.SettingsRow title={t('advanced')}>
+                    <ui.Button variant="ghost" onClick={() => setView('main')}>← {t('back')}</ui.Button>
+                  </ui.SettingsRow>
+                </ui.SettingsSection>
+                <ui.SettingsSection>
+                  <For each={advancedTopBools}>{param => boolRow(param, snap)}</For>
+                </ui.SettingsSection>
+                {budgetsSection(snap)}
+                {levelsSections(snap)}
+                <ui.SettingsSection>
+                  <For each={advancedNumbers}>{param => numberRow(param, snap)}</For>
+                  {advancedCache && boolRow(advancedCache, snap)}
+                </ui.SettingsSection>
+              </Show>
             </>
           )}
         </Show>
