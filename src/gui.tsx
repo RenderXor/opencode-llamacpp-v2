@@ -178,23 +178,36 @@ function LlamacppSettings(props) {
   };
 
   const listDetected = async () => {
+    const mapModels = models => (Array.isArray(models) ? models : [])
+      .filter(model => model.providerID === 'llama.cpp')
+      .map(model => ({
+        id: model.id,
+        name: model.name ?? model.id,
+        variants: (model.variants ?? []).map(variant => ({
+          id: variant.id,
+          budget: variant.body?.reasoning_budget_tokens,
+          thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
+        })),
+      }));
+    try {
+      // Misma fuente cacheada que usa la TUI (data.location.model), vía el servidor builtin.
+      const builtin = ctx.servers.list()
+        .map(id => ctx.servers.get(id))
+        .find(server => server?.builtin);
+      const data = builtin?.data;
+      if (data?.location?.model) {
+        const ref = ctx.sessions.current()?.location ?? data.location.default?.();
+        await data.location.model.sync(ref);
+        const mapped = mapModels(data.location.model.list(ref));
+        if (mapped.length) return mapped;
+      }
+    } catch { /* Seguir con las llamadas directas del cliente. */ }
     const directory = ctx.sessions.current()?.directory;
     const attempts = [{}, ...(directory ? [{ location: { directory } }] : [])];
     for (const input of attempts) {
       try {
         const res = await ctx.client.model.list(input);
-        const models = res?.data ?? res ?? [];
-        const mapped = (Array.isArray(models) ? models : [])
-          .filter(model => model.providerID === 'llama.cpp')
-          .map(model => ({
-            id: model.id,
-            name: model.name ?? model.id,
-            variants: (model.variants ?? []).map(variant => ({
-              id: variant.id,
-              budget: variant.body?.reasoning_budget_tokens,
-              thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
-            })),
-          }));
+        const mapped = mapModels(res?.data ?? res ?? []);
         if (mapped.length) return mapped;
       } catch { /* Probar el siguiente intento (con la ubicación de la sesión). */ }
     }
