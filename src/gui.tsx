@@ -171,24 +171,27 @@ function LlamacppSettings(props) {
   };
 
   const listDetected = async () => {
-    try {
-      const directory = ctx.sessions.current()?.directory;
-      const res = await ctx.client.model.list(directory ? { location: { directory } } : {});
-      const models = res?.data ?? res ?? [];
-      return (Array.isArray(models) ? models : [])
-        .filter(model => model.providerID === 'llama.cpp')
-        .map(model => ({
-          id: model.id,
-          name: model.name ?? model.id,
-          variants: (model.variants ?? []).map(variant => ({
-            id: variant.id,
-            budget: variant.body?.reasoning_budget_tokens,
-            thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
-          })),
-        }));
-    } catch {
-      return [];
+    const directory = ctx.sessions.current()?.directory;
+    const attempts = [{}, ...(directory ? [{ location: { directory } }] : [])];
+    for (const input of attempts) {
+      try {
+        const res = await ctx.client.model.list(input);
+        const models = res?.data ?? res ?? [];
+        const mapped = (Array.isArray(models) ? models : [])
+          .filter(model => model.providerID === 'llama.cpp')
+          .map(model => ({
+            id: model.id,
+            name: model.name ?? model.id,
+            variants: (model.variants ?? []).map(variant => ({
+              id: variant.id,
+              budget: variant.body?.reasoning_budget_tokens,
+              thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
+            })),
+          }));
+        if (mapped.length) return mapped;
+      } catch { /* Probar el siguiente intento (con la ubicación de la sesión). */ }
     }
+    return [];
   };
 
   const load = async () => {
@@ -399,78 +402,74 @@ function LlamacppSettings(props) {
     }
   };
 
-  const samplingSections = snap => (
-    <For each={() => snap().samplingModels ?? []}>
-      {model => {
-        const unknown = !model.hasNone && !model.resident && !Object.keys(model.defaults ?? {}).length;
-        const modes = model.hasNone ? ['thinking', 'noThinking'] : ['thinking'];
-        return (
-          <>
-            <Show when={unknown}>
-              <ui.SettingsSection>
-                <ui.SettingsRow title={model.name} description={`${t('unloadedModel')}. ${t('unloadedModelHelp')}`}>
-                  <ui.Button size="small" onClick={() => void runImport(model)}>{t('autocomplete')}</ui.Button>
-                </ui.SettingsRow>
-              </ui.SettingsSection>
-            </Show>
-            <For each={modes}>
-              {mode => (
-                <ui.SettingsSection
-                  title={model.hasNone ? `${model.name} · ${t(mode === 'thinking' ? 'thinking' : 'noThinking')}` : model.name}
-                >
-                  <Show when={mode === 'thinking' && !unknown}>
-                    <ui.SettingsRow title={t('autocomplete')}>
-                      <ui.Button size="small" onClick={() => void runImport(model)}>{t('autocomplete')}</ui.Button>
-                    </ui.SettingsRow>
-                  </Show>
-                  <For each={Object.keys(SAMPLING_FIELDS)}>
-                    {field => {
-                      const saved = () => snap().effective.sampling?.[model.id]?.[mode]?.[field];
-                      const inherited = () => fmtDefault(model.defaults?.[field]);
-                      const label = field === 'temperature' ? t('temperature') : field;
-                      return (
-                        <ui.SettingsRow
-                          title={label}
-                          description={saved() !== undefined
-                            ? `${saved()} · ${t('modified')}`
-                            : inherited() !== undefined ? `${inherited()} · ${t('server')}` : t('defaultUnavailable')}
-                        >
-                          <TextControl ui={ui}
-                            label={label}
-                            revision={revision}
-                            initial={() => String(saved() ?? '')}
-                            placeholder={inherited() !== undefined ? String(inherited()) : undefined}
-                            submitLabel={t('save')}
-                            clearLabel={t('clear')}
-                            hasClear={() => saved() !== undefined}
-                            onClear={() => patch('sampling', { mode, field, value: null }, model.id)}
-                            onSubmit={raw => {
-                              const result = samplingFieldPatch(raw, field, saved(), typeof inherited() === 'number' ? inherited() : undefined);
-                              if (result.error) {
-                                ctx.toast.show({
-                                  title: t('invalidParameter'),
-                                  description: t('invalidFieldValue', { field: label, value: raw }),
-                                  variant: 'error',
-                                  duration: 6000,
-                                });
-                                return;
-                              }
-                              if (result.noop) return;
-                              patch('sampling', { mode, field, value: result.value }, model.id);
-                            }}
-                          />
-                        </ui.SettingsRow>
-                      );
-                    }}
-                  </For>
-                </ui.SettingsSection>
-              )}
-            </For>
-          </>
-        );
-      }}
-    </For>
-  );
+  const samplingSections = snap => {
+    const models = snap().samplingModels ?? [];
+    const rows = [];
+    if (!models.length) {
+      rows.push(<ui.SettingsRow title={t('sampling')} description={t('noCatalogModels')} />);
+    }
+    for (const model of models) {
+      const unknown = !model.hasNone && !model.resident && !Object.keys(model.defaults ?? {}).length;
+      rows.push(
+        <ui.SettingsRow
+          title={model.name}
+          description={unknown ? `${t('unloadedModel')}. ${t('unloadedModelHelp')}` : model.id}
+        >
+          <ui.Button size="small" onClick={() => void runImport(model)}>{t('autocomplete')}</ui.Button>
+        </ui.SettingsRow>,
+      );
+      const modes = model.hasNone ? ['thinking', 'noThinking'] : ['thinking'];
+      for (const mode of modes) {
+        if (model.hasNone) {
+          rows.push(
+            <ui.SettingsRow
+              title={t(mode === 'thinking' ? 'thinking' : 'noThinking')}
+              description={t(mode === 'thinking' ? 'mainProfileHelp' : 'noThinkingHelp')}
+            />,
+          );
+        }
+        for (const field of Object.keys(SAMPLING_FIELDS)) {
+          const saved = () => snap().effective.sampling?.[model.id]?.[mode]?.[field];
+          const inherited = () => fmtDefault(model.defaults?.[field]);
+          const label = field === 'temperature' ? t('temperature') : field;
+          rows.push(
+            <ui.SettingsRow
+              title={label}
+              description={saved() !== undefined
+                ? `${saved()} · ${t('modified')}`
+                : inherited() !== undefined ? `${inherited()} · ${t('server')}` : t('defaultUnavailable')}
+            >
+              <TextControl ui={ui}
+                label={label}
+                revision={revision}
+                initial={() => String(saved() ?? '')}
+                placeholder={inherited() !== undefined ? String(inherited()) : undefined}
+                submitLabel={t('save')}
+                clearLabel={t('clear')}
+                hasClear={() => saved() !== undefined}
+                onClear={() => patch('sampling', { mode, field, value: null }, model.id)}
+                onSubmit={raw => {
+                  const result = samplingFieldPatch(raw, field, saved(), typeof inherited() === 'number' ? inherited() : undefined);
+                  if (result.error) {
+                    ctx.toast.show({
+                      title: t('invalidParameter'),
+                      description: t('invalidFieldValue', { field: label, value: raw }),
+                      variant: 'error',
+                      duration: 6000,
+                    });
+                    return;
+                  }
+                  if (result.noop) return;
+                  patch('sampling', { mode, field, value: result.value }, model.id);
+                }}
+              />
+            </ui.SettingsRow>,
+          );
+        }
+      }
+    }
+    return <ui.SettingsSection title={t('sampling')}>{rows}</ui.SettingsSection>;
+  };
 
   const levelsSections = snap => (
     <>
@@ -507,8 +506,8 @@ function LlamacppSettings(props) {
           />
         </ui.SettingsRow>
       </ui.SettingsSection>
-      <Show when={modelLevelIds(snap(), detected().map(model => model.id)).length > 0}>
       <ui.SettingsSection title={t('modelLevels')} footer={t('modelLevelsHelp')}>
+      <Show when={modelLevelIds(snap(), detected().map(model => model.id)).length > 0} fallback={<ui.SettingsRow title={t('modelLevels')} description={t('noModels')} />}>
         <For each={() => modelLevelIds(snap(), detected().map(model => model.id))}>
           {id => {
             const names = new Map(detected().map(model => [model.id, model.name]));
@@ -546,14 +545,14 @@ function LlamacppSettings(props) {
             );
           }}
         </For>
-      </ui.SettingsSection>
       </Show>
+      </ui.SettingsSection>
     </>
   );
 
   const budgetsSection = snap => (
-    <Show when={budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? [])).length > 0}>
     <ui.SettingsSection title={t('budgets')} footer={t('budgetsHelp')}>
+    <Show when={budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? [])).length > 0} fallback={<ui.SettingsRow title={t('budgets')} description={t('noDetectedVariants')} />}>
       <For each={() => budgetLevels(snap().effective.reasoning, detected().flatMap(model => model.variants ?? []))}>
         {level => {
           const info = () => {
@@ -611,8 +610,8 @@ function LlamacppSettings(props) {
           );
         }}
       </For>
-    </ui.SettingsSection>
     </Show>
+    </ui.SettingsSection>
   );
 
   const mainSimple = OPTION_PAGES.main.items.filter(item => item.kind === 'boolean');
@@ -642,12 +641,19 @@ function LlamacppSettings(props) {
               <Show when={view() === 'main'}>
                 <ui.SettingsSection>
                   <For each={mainSimple}>{param => boolRow(param, snap)}</For>
-                  {languageRow(snap)}
                 </ui.SettingsSection>
                 {samplingSections(snap)}
                 <ui.SettingsSection>
+                  {languageRow(snap)}
                   <ui.SettingsRow title={t('advanced')} description={t('advancedHelp')}>
-                    <ui.Button onClick={() => setView('advanced')}>{t('advanced')}</ui.Button>
+                    <ui.Button
+                      onClick={() => {
+                        setView('advanced');
+                        void listDetected().then(models => { if (models.length) setDetected(models); });
+                      }}
+                    >
+                      {t('advanced')}
+                    </ui.Button>
                   </ui.SettingsRow>
                 </ui.SettingsSection>
                 <ui.SettingsSection>
