@@ -15,6 +15,7 @@ import {
   levelsPatch,
   modelLevelIds,
   numberPatch,
+  optionDescription,
   samplingFieldPatch,
 } from '../lib/gui-options-model.js';
 
@@ -262,11 +263,15 @@ function LlamacppSettings(props) {
       : { operation: 'patch', path, key, value });
   };
 
-  const boolRow = (param, snap) => (
+  const displayNames = () => new Intl.DisplayNames(locale(), { type: 'language' });
+
+  const boolRow = (param, snap, detailed = false) => (
     <ui.SettingsRow
       id={rowId(param.key)}
       title={t(param.label)}
-      description={param.help ? t(param.help) : undefined}
+      description={detailed
+        ? optionDescription(param, snap(), t, displayNames())
+        : (param.help ? t(param.help) : undefined)}
     >
       <ui.Switch
         label={t(param.label)}
@@ -281,7 +286,7 @@ function LlamacppSettings(props) {
     <ui.SettingsRow
       id={rowId(param.key)}
       title={t(param.label)}
-      description={param.help ? t(param.help) : t('numberRange', { min: param.min, max: param.max })}
+      description={optionDescription(param, snap(), t, displayNames())}
     >
       <TextControl ui={ui}
         label={t(param.label)}
@@ -647,10 +652,8 @@ function LlamacppSettings(props) {
 
   const refreshDetected = () => void listDetected().then(models => { if (models.length) setDetected(models); });
 
-  const budgetsDescription = snap => {
-    const count = Object.keys(snap().effective.reasoning.budgets ?? {}).length;
-    return count ? t(count === 1 ? 'oneLevel' : 'levelCount', { count }) : t('noBudgets');
-  };
+  const budgetsParam = OPTION_PAGES.advanced.items.find(item => item.key === 'reasoning.budgets');
+  const fallbackParam = OPTION_PAGES.advanced.items.find(item => item.key === 'fallback');
 
   return (
     <ui.SettingsLayout title={t('optionsTitle')} description={t('optionsDescription')}>
@@ -728,19 +731,15 @@ function LlamacppSettings(props) {
                   <ui.SettingsRow title={t('advanced')}>
                     <ui.Button variant="ghost" onClick={() => setView('main')}>← {t('back')}</ui.Button>
                   </ui.SettingsRow>
-                  <For each={advancedTopBools}>{param => boolRow(param, snap)}</For>
-                </ui.SettingsSection>
-                <ui.SettingsSection>
-                  <ui.SettingsRow title={t('budgets')} description={budgetsDescription(snap)}>
+                  <For each={advancedTopBools}>{param => boolRow(param, snap, true)}</For>
+                  <ui.SettingsRow title={t('budgets')} description={optionDescription(budgetsParam, snap(), t, displayNames())}>
                     <ui.Button onClick={() => { setView('budgets'); refreshDetected(); }}>{t('budgets')}</ui.Button>
                   </ui.SettingsRow>
-                  <ui.SettingsRow title={t('fallbackLevels')} description={t('fallbackLevelsHelp')}>
+                  <ui.SettingsRow title={t('fallbackLevels')} description={optionDescription(fallbackParam, snap(), t, displayNames())}>
                     <ui.Button onClick={() => { setView('levels'); refreshDetected(); }}>{t('fallbackLevels')}</ui.Button>
                   </ui.SettingsRow>
-                </ui.SettingsSection>
-                <ui.SettingsSection>
                   <For each={advancedNumbers}>{param => numberRow(param, snap)}</For>
-                  {advancedCache && boolRow(advancedCache, snap)}
+                  {advancedCache && boolRow(advancedCache, snap, true)}
                 </ui.SettingsSection>
               </Show>
               <Show when={view() === 'budgets'}>

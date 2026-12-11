@@ -9,9 +9,11 @@ import {
   levelsPatch,
   modelLevelIds,
   numberPatch,
+  optionDescription,
   samplingFieldPatch,
 } from '../lib/gui-options-model.js';
 import { OPTION_PAGES, readOptionsSnapshot } from '../lib/options-menu.js';
+import { translator } from '../lib/i18n.js';
 
 function snapshot({ effective = {}, config = {} } = {}) {
   const reasoning = () => ({ enabled: true, cache: true, levels: [], models: {}, budgets: {} });
@@ -119,4 +121,49 @@ test('importPlan filtra por modo y calcula solo los campos nuevos', () => {
 
   const sinNone = importPlan({ id: 'm', hasNone: false }, recommendation, {}, {});
   assert.deepEqual(Object.keys(sinNone.recommended), ['thinking']);
+});
+
+test('optionDescription reproduce el «valor · origen · ayuda» del menú de la TUI', () => {
+  const base = () => ({
+    maxOutputTokens: 32000,
+    fallbackContext: 0,
+    refreshIntervalSeconds: 0,
+    strataEnabled: true,
+    reasoning: { enabled: true, cache: true, levels: [], models: {}, budgets: {} },
+  });
+  const full = ({ effective = {}, config = {}, defaults = {} } = {}) => ({
+    effective: { ...base(), ...effective },
+    config: { ...base(), ...config },
+    defaults: { ...base(), ...defaults },
+    overrides: {},
+  });
+  const t = translator('en');
+  const names = new Intl.DisplayNames('en', { type: 'language' });
+  const param = key => OPTION_PAGES.advanced.items.find(item => item.key === key);
+
+  assert.equal(
+    optionDescription(param('strataEnabled'), full(), t, names),
+    'Enabled · default · Show models served by Strata',
+  );
+  assert.equal(
+    optionDescription(param('strataEnabled'), full({ effective: { strataEnabled: false } }), t, names),
+    'Disabled · modified · Show models served by Strata',
+  );
+  assert.equal(
+    optionDescription(param('strataEnabled'), full({ defaults: { strataEnabled: false } }), t, names),
+    'Enabled · config · Show models served by Strata',
+  );
+  assert.equal(optionDescription(param('maxOutputTokens'), full(), t, names), '32000 · default');
+  assert.equal(
+    optionDescription(param('reasoning.budgets'), full(), t, names),
+    'No budgets · default · A saved limit applies across models with that variant',
+  );
+  assert.equal(
+    optionDescription(param('fallback'), full(), t, names),
+    'Used when no variants are detected and reasoning is not known to be unsupported',
+  );
+  assert.equal(
+    optionDescription(param('refreshIntervalSeconds'), full(), t, names),
+    '0 · default · 0 disables polling; event-triggered updates still work',
+  );
 });
