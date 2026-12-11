@@ -178,6 +178,22 @@ function LlamacppSettings(props) {
     });
   };
 
+  const detectedFromSnapshot = snap => {
+    const byModel = new Map();
+    for (const entry of snap?.detectedVariants ?? []) {
+      if (!byModel.has(entry.model)) {
+        byModel.set(entry.model, { id: entry.model, name: entry.model, variants: [] });
+      }
+      byModel.get(entry.model).variants.push({
+        id: entry.id,
+        budget: entry.budget,
+        thinkingOff: entry.thinkingOff === true,
+      });
+    }
+    const names = new Map((snap?.samplingModels ?? []).map(model => [model.id, model.name]));
+    return [...byModel.values()].map(model => ({ ...model, name: names.get(model.id) ?? model.name }));
+  };
+
   const listDetected = async () => {
     const mapModels = models => (Array.isArray(models) ? models : [])
       .filter(model => model.providerID === 'llama.cpp')
@@ -225,7 +241,8 @@ function LlamacppSettings(props) {
       }));
       setSnapshot(next);
       setLanguage(next.effective?.language);
-      setDetected(await listDetected());
+      const fromSnapshot = detectedFromSnapshot(next);
+      setDetected(fromSnapshot.length ? fromSnapshot : await listDetected());
     } catch (err) {
       setError(err);
     }
@@ -471,7 +488,7 @@ function LlamacppSettings(props) {
               <TextControl ui={ui}
                 label={label}
                 revision={revision}
-                initial={() => String(saved() ?? '')}
+                initial={() => String(saved() ?? inherited() ?? '')}
                 placeholder={inherited() !== undefined ? String(inherited()) : undefined}
                 submitLabel={t('save')}
                 clearLabel={t('clear')}
@@ -554,7 +571,7 @@ function LlamacppSettings(props) {
                 <TextControl ui={ui}
                   label={names.get(id) ?? id}
                   revision={revision}
-                  initial={() => own()?.join(', ') ?? ''}
+                  initial={() => (own() ?? snap().effective.reasoning.levels ?? []).join(', ')}
                   placeholder={(snap().effective.reasoning.levels ?? []).join(', ')}
                   submitLabel={t('save')}
                   clearLabel={t('clear')}

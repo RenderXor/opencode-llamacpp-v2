@@ -296,6 +296,15 @@ export default Plugin.define({
           ...(typeof model.searchName === 'string' ? { searchName: model.searchName } : {}),
           defaults: model.samplingDefaults ?? {},
         })),
+        detectedVariants: (state.snapshot?.catalog ?? []).flatMap(model =>
+          (model.variants ?? []).map(variant => ({
+            model: model.id,
+            id: variant.id,
+            ...(Number.isSafeInteger(variant.body?.reasoning_budget_tokens) && variant.body.reasoning_budget_tokens > 0
+              ? { budget: variant.body.reasoning_budget_tokens }
+              : {}),
+            thinkingOff: variant.body?.chat_template_kwargs?.enable_thinking === false,
+          }))),
       };
     }
 

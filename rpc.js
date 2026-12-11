@@ -74,6 +74,20 @@ const OPTIONS_SNAPSHOT = {
     overrides: EDITABLE_PARTIAL,
     effective: EDITABLE_FULL,
     defaults: EDITABLE_FULL,
+    detectedVariants: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          model: { type: 'string' },
+          id: { type: 'string' },
+          budget: { type: 'number' },
+          thinkingOff: { type: 'boolean' },
+        },
+        required: ['model', 'id'],
+        additionalProperties: false,
+      },
+    },
     samplingModels: {
       type: 'array',
       items: {

@@ -837,6 +837,10 @@ test('el muestreo se guarda por modo y solo modifica los campos editados de la p
       id: 'a-model', name: 'a-model', hasNone: true, resident: false, searchName: 'a',
       defaults: { temperature: 1, top_p: 0.95, min_p: 0 },
     }]);
+    assert.deepEqual(snapshot.detectedVariants, [
+      { model: 'a-model', id: 'none', thinkingOff: true },
+      { model: 'a-model', id: 'high', thinkingOff: false },
+    ]);
 
     const original = { model: 'a-model', top_k: 20 };
     async function body(variant, { providerID = 'llama.cpp', url = 'http://a.invalid/v1/chat/completions' } = {}) {
