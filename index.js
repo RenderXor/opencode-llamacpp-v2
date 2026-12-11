@@ -43,8 +43,9 @@ async function fetchJSON(url, apiKey, signal) {
 }
 
 async function fetchProps(baseURL, apiKey, modelId, signal, kind = 'llamacpp') {
-  const url = propsURL(baseURL, modelId);
-  const payload = await fetchJSON(kind === 'strata' ? url.replace('&autoload=false', '') : url, apiKey, signal);
+  // Strata has no router autoload semantics to suppress.
+  const url = propsURL(baseURL, modelId, { autoload: kind === 'strata' });
+  const payload = await fetchJSON(url, apiKey, signal);
   return payload ? parseProps(payload) : null;
 }
 

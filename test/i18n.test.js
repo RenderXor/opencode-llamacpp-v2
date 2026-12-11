@@ -16,4 +16,6 @@ test('unsupported locales and missing dictionary entries fall back to English', 
   assert.equal(resolveLocale(undefined), 'en');
   assert.equal(translator('es')('httpModels', { status: 404 }), 'GET /models: HTTP 404');
   assert.equal(translator('es')('invalidValue', { value: '$& abc' }), 'Valor no válido: $& abc');
+  // A key missing from every dictionary degrades to the key itself instead of throwing.
+  assert.equal(translator('es')('claveInexistente'), 'claveInexistente');
 });

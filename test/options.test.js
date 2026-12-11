@@ -214,6 +214,20 @@ test('optionsKey normaliza separadores y es estable', () => {
   assert.equal(optionsKey('C:\\repo\\'), optionsKey('C:/repo'));
   assert.equal(optionsKey(undefined), optionsKey(''));
   assert.notEqual(optionsKey('C:/a'), optionsKey('C:/b'));
+  // Las rutas de Windows no distinguen mayúsculas; las de POSIX sí.
+  assert.equal(optionsKey('C:\\Users\\A\\Repo'), optionsKey('c:/users/a/repo'));
+  assert.notEqual(optionsKey('/home/A/repo'), optionsKey('/home/a/repo'));
+});
+
+test('las opciones de razonamiento descartan claves __proto__', () => {
+  const models = JSON.parse('{"__proto__":["low"],"ok":["high"]}');
+  const budgets = JSON.parse('{"__proto__":5,"low":512}');
+  assert.deepEqual(pluginOptions({ reasoning: { models, budgets } }).reasoning.models, { ok: ['high'] });
+  assert.deepEqual(pluginOptions({ reasoning: { models, budgets } }).reasoning.budgets, { low: 512 });
+  const stored = sanitizeOverrides({ reasoning: { models, budgets } });
+  assert.deepEqual(stored.reasoning.models, { ok: ['high'] });
+  assert.deepEqual(stored.reasoning.budgets, { low: 512 });
+  assert.equal({}.low, undefined);
 });
 
 test('locationKey prefiere el proyecto canónico', () => {

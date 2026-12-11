@@ -207,6 +207,40 @@ test('variantsFor no inventa niveles cuando llama.cpp dice que no hay effort', (
   );
 });
 
+test('variantsFor no usa el fallback si todos los niveles anunciados fueron rechazados', () => {
+  assert.deepEqual(
+    variantsFor('model', { supports: true, levels: ['low', 'high'], rejected: ['low', 'high'] }, { levels: ['low', 'high'] }),
+    [],
+  );
+});
+
+test('parseCaps ignora enable_thinking mencionado solo en comentarios Jinja', () => {
+  const caps = parseCaps({
+    chat_template: '{# the caller may pass enable_thinking here #}hello',
+    chat_template_caps: { supports_reasoning_effort: false, reasoning_effort_levels: [] },
+  });
+  assert.equal(caps.thinking, false);
+  assert.deepEqual(variantsFor('model', caps, {}), []);
+});
+
+test('propsURL omite autoload=false solo cuando se pide autoload', () => {
+  assert.equal(
+    propsURL('http://127.0.0.1:8080/v1', 'qwen 3.5'),
+    'http://127.0.0.1:8080/props?model=qwen%203.5&autoload=false',
+  );
+  assert.equal(
+    propsURL('http://127.0.0.1:8080/v1', 'qwen 3.5', { autoload: true }),
+    'http://127.0.0.1:8080/props?model=qwen%203.5',
+  );
+});
+
+test('decodeCache poda las entradas por encima del máximo al leer', () => {
+  const entries = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [
+    `k${i}`, { fingerprint: 'f', capturedAt: i },
+  ]));
+  assert.equal(Object.keys(decodeCache({ version: 1, entries }).entries).length, 200);
+});
+
 test('variantsFor usa el fallback por modelo y luego el global', () => {
   const reasoning = { models: { model: ['high'] }, levels: ['low'] };
   assert.deepEqual(variantsFor('model', null, reasoning), [

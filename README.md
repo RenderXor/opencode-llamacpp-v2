@@ -67,7 +67,7 @@ El plugin no arranca ni gestiona ninguno de los servidores. Se limita a leer el 
 - Publica esos niveles como `variants` de OpenCode para el selector de thinking effort.
 - Cachea niveles y capacidades del router por conexión y modelo; para Strata usa los datos confirmados en el refresco actual.
 - Refresca el catálogo al seleccionar un modelo y al recibir el primer token de una respuesta.
-- Actualiza el catálogo al arrancar, al conectar o cambiar de cuenta y con `/llamacpp-refresh`.
+- Actualiza el catálogo al arrancar, al conectar o cambiar de cuenta, con `/llamacpp-refresh` y, si `refreshIntervalSeconds` está activado, periódicamente.
 - Recarga las fuentes del router con `GET /models?reload=1` al ejecutar `/llamacpp-refresh`.
 - Mantiene el último inventario válido de la misma conexión ante fallos temporales.
 - Evita mezclar inventarios de conexiones distintas después de cambiar de cuenta.
@@ -149,13 +149,17 @@ En cualquiera de las dos formas, si quieres opciones distintas de las por defect
         "maxOutputTokens": 32000,
         "fallbackContext": 131072,
         "refreshIntervalSeconds": 0,
+        "strataEnabled": true,
+        "compaction": { "reasoning": true },
+        "language": "auto",
         "reasoning": {
           "enabled": true,
           "cache": true,
           "levels": [],
           "models": {},
           "budgets": {}
-        }
+        },
+        "sampling": {}
       }
     }
   ]
@@ -168,12 +172,15 @@ En cualquiera de las dos formas, si quieres opciones distintas de las por defect
 | `fallbackContext` | `131072` | Contexto aplicado solo cuando el modelo no declara `--ctx-size`, no ofrece contexto efectivo ni declara `context_length`. `0` desactiva el fallback. |
 | `refreshIntervalSeconds` | `0` | `0` desactiva el refresco periódico. Un valor entre `30` y `86400` (24 h) activa consultas periódicas. |
 | `strataEnabled` | `true` | Activa la compatibilidad con Strata; se puede cambiar desde **Ajustes avanzados**. |
+| `compaction.reasoning` | `true` | Mantiene el comportamiento por defecto de la compactación de OpenCode. Con `false`, desactiva el razonamiento donde el modelo lo admite o usa su esfuerzo mínimo verificado. |
+| `language` | `"auto"` | Usa el idioma del cliente TUI, o selecciona `"en"` o `"es"` para el proyecto. Si no se puede resolver, se usa inglés. |
 | `reasoning` | ver campos siguientes | Grupo de opciones de razonamiento. |
 | `reasoning.enabled` | `true` | Publica variants de razonamiento. `false` los desactiva, pero el plugin sigue leyendo `/props` para herramientas y contexto. |
 | `reasoning.cache` | `true` | Guarda niveles y capacidades, incluido el soporte de herramientas, en el almacenamiento persistente del plugin. |
 | `reasoning.levels` | `[]` | Niveles de reserva para modelos sin capacidades conocidas. |
 | `reasoning.models` | `{}` | Niveles de reserva por ID de modelo; tienen prioridad sobre `levels`. |
 | `reasoning.budgets` | `{}` | Presupuesto de tokens por nivel. Se envía como `reasoning_budget_tokens`. |
+| `sampling` | `{}` | Perfiles de muestreo por modelo y modo (`thinking`/`noThinking`), editables en `/llamacpp-options` → **Muestreo por modelo**. Cada campo sin valor hereda el del servidor. |
 
 Abre `/connect` → `llama.cpp`. Si el plugin aún no aparece, recarga (`/reload`) o reinicia OpenCode.
 
@@ -407,7 +414,7 @@ En los submenús, `Esc` cancela el diálogo actual y vuelve un nivel; desde el m
 
 Mientras se aplica un cambio, la TUI muestra «Aplicando opciones…». Si falla el guardado, se muestra un error. Si las opciones se guardan pero falla la actualización del router, la TUI avisa de que el catálogo queda pendiente. Los valores se aplican en el siguiente refresco correcto; puedes forzarlo con `/llamacpp-refresh`. Los overrides son por proyecto: abrir el mismo proyecto desde otro directorio o worktree conserva los mismos valores.
 
-«Opciones aplicadas» confirma que el catálogo ya se ha actualizado. Una sesión abierta puede necesitar reseleccionar el modelo o la variante después de desactivar los niveles de razonamiento.
+«Opciones aplicadas» confirma que el valor guardado ya está en vigor y, cuando el ajuste afecta al catálogo, que este ya se ha actualizado. Los ajustes que no dependen del catálogo (compactación e idioma) se aplican al momento, sin refresco. Una sesión abierta puede necesitar reseleccionar el modelo o la variante después de desactivar los niveles de razonamiento.
 
 En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_p` y las penalizaciones. El **Perfil principal** se usa por defecto y con todas las variantes salvo `none`. **Sin razonamiento** aparece cuando el modelo publica `none` y solo se usa con esa variante. Puedes editar o autocompletar el perfil principal sin cargar antes el modelo. Los valores se guardan por campo; deja un campo vacío para volver al valor del servidor.
 
@@ -416,6 +423,20 @@ En **Muestreo por modelo** puedes editar la temperatura, `top_p`, `top_k`, `min_
 `reasoning: false` equivale a `reasoning.enabled: false`: desactiva la publicación de variants, pero el plugin sigue leyendo `/props` para herramientas y contexto.
 
 `fallbackContext` solo se usa cuando el servidor no declara `context_length`. Si algún modelo aún tiene menos contexto real, conviene reducirlo o declarar `--ctx-size` en su preset.
+
+### Razonamiento durante la compactación
+
+Abre `/llamacpp-options` → **Razonamiento durante la compactación** para cambiar el ajuste en las futuras peticiones de resumen sin reiniciar OpenCode ni recargar un modelo. El ajuste JSON va en `options` del plugin. Los ajustes propios de compactación de OpenCode en el nivel superior siguen controlando cuándo se ejecutan los resúmenes.
+
+El modo desactivado se aplica a las peticiones de compactación manual, automática y en segundo plano enviadas a llama.cpp. El plugin usa los controles de plantilla descubiertos en cada modelo: un ajuste de no-thinking admitido, un presupuesto cero para un bloque de pensamiento reconocido o el esfuerzo mínimo verificado. Las capacidades desconocidas y los modelos sin razonamiento no se tocan. Si un modelo nunca se ha cargado, el descubrimiento no lo carga solo para inspeccionar su plantilla.
+
+OpenCode conserva el control de la selección de modelo. Por defecto, la compactación usa el modelo actual de la sesión. Una sustitución explícita con `agents.compaction.model` sigue teniendo prioridad; las peticiones a otros proveedores no se ven afectadas. Las peticiones normales y la variante de razonamiento seleccionada no cambian.
+
+### Idioma
+
+**Idioma** en `/llamacpp-options` acepta **Automático**, **Inglés** y **Español**. En modo automático, la TUI usa su propio idioma de cliente, incluidas variantes regionales comunes como `es-MX` y `en-GB`. Los idiomas no admitidos y las traducciones ausentes recurren al inglés.
+
+La API actual de plugins TUI de OpenCode no expone una preferencia de idioma de OpenCode independiente. Las cadenas exclusivas del servidor, como el formulario de `/connect` que aporta el plugin y la descripción del comando del servidor, usan el ajuste explícito del proyecto o inglés en modo automático. El idioma del sistema operativo de un servidor remoto no determina el idioma de la TUI.
 
 ## Descubrimiento de modelos
 
@@ -464,7 +485,7 @@ Debe devolver:
 "router"
 ```
 
-El plugin consulta este endpoint al conectar y rechaza un servidor que no esté en modo router. Además exige que cada entrada de `/models` incluya `status`. En un `llama-server` de un solo modelo no existe `role`, `/models` no describe estados y el plugin lo rechaza con un error explícito.
+El plugin consulta este endpoint al conectar y rechaza un servidor que no esté en modo router. Además exige `status` por modelo en el catálogo: rechaza un catálogo en el que ninguna entrada lo incluye. En un `llama-server` de un solo modelo no existe `role`, `/models` no describe estados y el plugin lo rechaza con un error explícito.
 
 ### Comprobar el catálogo
 
@@ -559,9 +580,15 @@ Las pruebas cubren:
 - caché persistente para modelos no residentes;
 - refresco al recibir el primer token de una respuesta;
 - contrato RPC/TUI del aviso;
+- idioma y comportamiento del menú en inglés y español, incluido el idioma guardado;
+- JSON de compactación saliente para distintas capacidades del modelo, incluidas las peticiones ordinarias sin cambios;
 - contrato de registro con un host OpenCode simulado.
 
 No sustituyen una validación extremo a extremo en una instalación real de OpenCode.
+
+### Prueba E2E de compactación con OpenCode
+
+Con las dependencias del proyecto instaladas y un ejecutable de OpenCode V2 disponible, ejecuta `node scripts/e2e-opencode-compaction.mjs`. Si `opencode` no es ejecutable directamente en tu sistema, define `OPENCODE_EXE` con la ruta al ejecutable. La prueba levanta servidores OpenCode aislados y un fixture HTTP en loopback, y comprueba las peticiones reales de resumen manual, automático y en segundo plano. No necesita ficheros GGUF.
 
 ### Prueba E2E contra un router real
 
@@ -586,16 +613,20 @@ El script importa los mismos helpers que el plugin y no necesita OpenCode. No su
 .
 ├── index.js          # Plugin de servidor: integración, proveedor y comando
 ├── lib/
+│   ├── i18n.js       # Idiomas del servidor y de la TUI (es/en), errores localizados
 │   ├── options.js    # Valores por defecto, overrides y forma editable
 │   ├── options-menu.js # Diálogos del comando /llamacpp-options
 │   ├── progress.js   # Parseo y formato del progreso de carga y descarga
 │   ├── reasoning.js  # Capacidades, variants, huellas y caché de razonamiento
 │   ├── router.js     # Descubrimiento y normalización de modelos
+│   ├── sampling.js   # Campos, validación y perfiles de muestreo por modelo
+│   ├── sampling-recommendations.js # Recomendaciones desde fichas de Hugging Face
 │   └── sse.js        # Parser de Server-Sent Events del router
 ├── rpc.js            # Contrato RPC para avisos, progreso y opciones
 ├── tui.js            # Parte TUI: toasts, barra de progreso, comando y suscripciones
 ├── test/             # Pruebas unitarias y de contrato
 ├── scripts/
+│   ├── e2e-opencode-compaction.mjs # E2E de compactación contra OpenCode real
 │   └── e2e-router.mjs # Prueba manual contra un router llama.cpp real
 ├── package.json
 ├── LICENSE
@@ -715,7 +746,7 @@ The plugin does not start or manage either server. It only reads the catalog exp
 - Publishes those levels as OpenCode `variants` for the thinking effort selector.
 - Caches router levels and capabilities per connection and model; Strata uses data confirmed during the current refresh.
 - Refreshes the catalog when a model is selected and on the first token of a response.
-- Updates the catalog on startup, on connect or account switch, and with `/llamacpp-refresh`.
+- Updates the catalog on startup, on connect or account switch, with `/llamacpp-refresh`, and periodically when `refreshIntervalSeconds` is enabled.
 - Reloads the router sources with `GET /models?reload=1` when running `/llamacpp-refresh`.
 - Keeps the last valid inventory for the same connection during temporary failures.
 - Avoids mixing inventories from different connections after switching accounts.
@@ -798,6 +829,7 @@ In either case, if you want options other than the defaults, replace the string 
         "maxOutputTokens": 32000,
         "fallbackContext": 131072,
         "refreshIntervalSeconds": 0,
+        "strataEnabled": true,
         "compaction": { "reasoning": true },
         "language": "auto",
         "reasoning": {
@@ -806,7 +838,8 @@ In either case, if you want options other than the defaults, replace the string 
           "levels": [],
           "models": {},
           "budgets": {}
-        }
+        },
+        "sampling": {}
       }
     }
   ]
@@ -827,6 +860,7 @@ In either case, if you want options other than the defaults, replace the string 
 | `reasoning.levels` | `[]` | Fallback levels for models without known capabilities. |
 | `reasoning.models` | `{}` | Fallback levels per model ID; they take priority over `levels`. |
 | `reasoning.budgets` | `{}` | Token budget per level. It is sent as `reasoning_budget_tokens`. |
+| `sampling` | `{}` | Per-model sampling profiles by mode (`thinking`/`noThinking`), edited under `/llamacpp-options` → **Sampling per model**. Fields without a value inherit the server value. |
 
 Open `/connect` → `llama.cpp`. If the plugin does not appear yet, reload (`/reload`) or restart OpenCode.
 
@@ -1060,7 +1094,7 @@ In submenus, `Esc` cancels the current dialog and goes back one level; from the 
 
 While a change is applied, the TUI shows a notice. If saving fails, it reports an error. If saving succeeds but refreshing the router fails, the TUI reports that the catalog update is pending. The next successful refresh applies the saved values; you can trigger it with `/llamacpp-refresh`. Overrides are per project: opening the same project from another directory or worktree keeps the same values.
 
-“Options applied” confirms the change. Catalog-dependent options may require an open session to reselect the model or variant after disabling reasoning levels.
+“Options applied” confirms that the saved value is in effect and, for settings that affect the catalog, that the catalog has been refreshed. Settings that do not depend on the catalog (compaction and language) take effect immediately, without a refresh. An open session may need to reselect the model or variant after disabling reasoning levels.
 
 Use **Sampling per model** to edit temperature, `top_p`, `top_k`, `min_p`, and penalties. The **Main profile** applies by default and with every variant except `none`. **Without reasoning** is shown when the model exposes `none` and applies only with that variant. You can edit or autocomplete the main profile before loading the model. Values are saved per field; clear a field to return to the server value.
 
@@ -1131,7 +1165,7 @@ It must return:
 "router"
 ```
 
-The plugin queries this endpoint on connect and rejects a server that is not in router mode. It also requires every `/models` entry to include `status`. A single-model `llama-server` has no `role`, `/models` does not describe states, and the plugin rejects it with an explicit error.
+The plugin queries this endpoint on connect and rejects a server that is not in router mode. It also requires per-model `status` in the catalog: it rejects a catalog where no entry includes it. A single-model `llama-server` has no `role`, `/models` does not describe states, and the plugin rejects it with an explicit error.
 
 ### Checking the catalog
 
@@ -1257,16 +1291,20 @@ The script imports the same helpers as the plugin and does not need OpenCode. It
 .
 ├── index.js          # Server plugin: integration, provider and command
 ├── lib/
+│   ├── i18n.js       # Server and TUI locales (es/en), localized errors
 │   ├── options.js    # Defaults, overrides and editable shape
 │   ├── options-menu.js # /llamacpp-options dialogs
 │   ├── progress.js   # Load and download progress parsing and formatting
 │   ├── reasoning.js  # Capabilities, variants, fingerprints and reasoning cache
 │   ├── router.js     # Model discovery and normalization
+│   ├── sampling.js   # Sampling fields, validation and per-model profiles
+│   ├── sampling-recommendations.js # Recommendations from Hugging Face cards
 │   └── sse.js        # Router Server-Sent Events parser
 ├── rpc.js            # RPC contract for TUI notices, progress and options
 ├── tui.js            # TUI part: toasts, progress bar, command and subscriptions
 ├── test/             # Unit and contract tests
 ├── scripts/
+│   ├── e2e-opencode-compaction.mjs # Compaction E2E against a real OpenCode
 │   └── e2e-router.mjs # Manual test against a real llama.cpp router
 ├── package.json
 ├── LICENSE
