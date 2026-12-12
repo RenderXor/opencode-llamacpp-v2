@@ -5,7 +5,7 @@ import { OPTION_PAGES, readOptionsSnapshot, toggleLevel } from '../lib/options-m
 import { SAMPLING_FIELDS } from '../lib/sampling.js';
 import { LANGUAGES, formatError, isLanguage, isMessageKey, resolveLocale, translator } from '../lib/i18n.js';
 import { createRouterEventBus } from '../lib/gui-events.js';
-import { INITIAL_PROGRESS, nextProgress, progressLabel } from '../lib/progress-view.js';
+import { displayValue, INITIAL_PROGRESS, nextProgress, progressLabel } from '../lib/progress-view.js';
 import { progressPercent } from '../lib/progress.js';
 import {
   addLevel,
@@ -136,25 +136,33 @@ export default Plugin.define({
           <style>{'@keyframes llamacpp-indeterminate { from { margin-left: -35%; } to { margin-left: 100%; } }'}</style>
           <Show when={progressLabel(progress(), t)}>
             {label => {
-              const state = progress();
-              const failed = state.status === 'failed';
-              const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : undefined;
+              const failed = () => progress().status === 'failed';
+              // Clave reactiva: cambia en cada valor distinto (String evita el 0 falsy).
+              const valueKey = () => {
+                const value = displayValue(progress());
+                return value === undefined ? undefined : String(value);
+              };
               return (
                 <div style="display:flex;align-items:center;gap:12px;padding:8px 14px">
-                  <span style={failed ? 'white-space:nowrap;color:#f87171' : 'white-space:nowrap'}>{label()}</span>
-                  <Show when={!failed}>
+                  <Show when={failed()} fallback={<span style="white-space:nowrap">{label()}</span>}>
+                    <span style="white-space:nowrap;color:#f87171">{label()}</span>
+                  </Show>
+                  <Show when={!failed()}>
                     <div style="flex:1;height:8px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
                       <Show
-                        when={value !== undefined}
+                        when={valueKey()}
+                        keyed
                         fallback={<div style="height:100%;width:35%;border-radius:999px;background:#38bdf8;animation:llamacpp-indeterminate 1.4s ease-in-out infinite" />}
                       >
-                        <div
-                          style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
-                        />
+                        {key => (
+                          <div
+                            style={`height:100%;width:${progressPercent(Number(key))}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
+                          />
+                        )}
                       </Show>
                     </div>
-                    <Show when={value !== undefined}>
-                      <span style="white-space:nowrap">{progressPercent(value)}%</span>
+                    <Show when={valueKey()} keyed>
+                      {key => <span style="white-space:nowrap">{progressPercent(Number(key))}%</span>}
                     </Show>
                   </Show>
                 </div>
