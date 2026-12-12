@@ -132,24 +132,36 @@ export default Plugin.define({
     ctx.add(Slot, {
       at: 'window.bottom',
       render: () => (
-        <Show when={progressLabel(progress(), t)}>
-          {label => {
-            const state = progress();
-            const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : undefined;
-            return (
-              <div style="display:flex;align-items:center;gap:10px;padding:6px 12px">
-                <span style="white-space:nowrap">{label()}</span>
-                <Show when={value !== undefined && state.status !== 'failed'}>
-                  <div style="flex:1;height:6px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
-                    <div
-                      style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
-                    />
-                  </div>
-                </Show>
-              </div>
-            );
-          }}
-        </Show>
+        <>
+          <style>{'@keyframes llamacpp-indeterminate { from { margin-left: -35%; } to { margin-left: 100%; } }'}</style>
+          <Show when={progressLabel(progress(), t)}>
+            {label => {
+              const state = progress();
+              const failed = state.status === 'failed';
+              const value = Number.isFinite(state.value) ? state.value : state.status === 'loaded' ? 1 : undefined;
+              return (
+                <div style="display:flex;align-items:center;gap:12px;padding:8px 14px">
+                  <span style={failed ? 'white-space:nowrap;color:#f87171' : 'white-space:nowrap'}>{label()}</span>
+                  <Show when={!failed}>
+                    <div style="flex:1;height:8px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
+                      <Show
+                        when={value !== undefined}
+                        fallback={<div style="height:100%;width:35%;border-radius:999px;background:#38bdf8;animation:llamacpp-indeterminate 1.4s ease-in-out infinite" />}
+                      >
+                        <div
+                          style={`height:100%;width:${progressPercent(value)}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
+                        />
+                      </Show>
+                    </div>
+                    <Show when={value !== undefined}>
+                      <span style="white-space:nowrap">{progressPercent(value)}%</span>
+                    </Show>
+                  </Show>
+                </div>
+              );
+            }}
+          </Show>
+        </>
       ),
     });
 
