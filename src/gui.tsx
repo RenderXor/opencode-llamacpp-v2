@@ -143,12 +143,12 @@ export default Plugin.define({
                 return value === undefined ? undefined : String(value);
               };
               return (
-                <div style="display:flex;align-items:center;gap:12px;padding:8px 14px">
-                  <Show when={failed()} fallback={<span style="white-space:nowrap">{label()}</span>}>
-                    <span style="white-space:nowrap;color:#f87171">{label()}</span>
+                <div style="display:flex;align-items:center;gap:10px;padding:4px 14px;max-width:340px">
+                  <Show when={failed()} fallback={<span style="white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis">{label()}</span>}>
+                    <span style="white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;color:#f87171">{label()}</span>
                   </Show>
                   <Show when={!failed()}>
-                    <div style="flex:1;height:8px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
+                    <div style="flex:1;min-width:0;height:5px;border-radius:999px;background:rgba(127,127,127,0.25);overflow:hidden">
                       <Show
                         when={valueKey()}
                         keyed
