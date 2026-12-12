@@ -5,32 +5,32 @@ import { translator } from '../lib/i18n.js';
 
 const t = translator('en');
 
-test('loading con valor y etapa compone modelo, etapa, barra y porcentaje', () => {
+test('loading con valor y etapa compone modelo y etapa sin barra ni porcentaje', () => {
   const result = nextProgress(INITIAL_PROGRESS, {
     model: 'qwen3.5-9b-mtp', status: 'loading', phase: 'load', value: 0.45, current: 'mmproj_model',
   });
   assert.equal(result.hideDelay, null);
-  assert.equal(progressLabel(result.state, t), 'qwen3.5-9b-mtp mmproj_model █████░░░░░ 45%');
+  assert.equal(progressLabel(result.state, t), 'qwen3.5-9b-mtp mmproj_model');
 });
 
 test('la etapa text_model no se muestra, como en la TUI', () => {
   const result = nextProgress(INITIAL_PROGRESS, {
     model: 'm', status: 'loading', phase: 'load', value: 0.5, current: 'text_model',
   });
-  assert.equal(progressLabel(result.state, t), 'm █████░░░░░ 50%');
+  assert.equal(progressLabel(result.state, t), 'm');
 });
 
 test('loaded sin valor vale 1 y se oculta a los 2000 ms', () => {
   const result = nextProgress(INITIAL_PROGRESS, { model: 'm', status: 'loaded' });
   assert.equal(result.hideDelay, 2000);
-  assert.equal(progressLabel(result.state, t), 'm ██████████ 100%');
+  assert.equal(progressLabel(result.state, t), 'm');
 });
 
-test('sin valor se muestra cargando o descargando según la fase', () => {
+test('sin valor la etiqueta es solo el modelo, la barra indeterminada lo comunica', () => {
   const loading = nextProgress(INITIAL_PROGRESS, { model: 'm', status: 'loading', phase: 'load' });
-  assert.equal(progressLabel(loading.state, t), 'm loading…');
+  assert.equal(progressLabel(loading.state, t), 'm');
   const downloading = nextProgress(INITIAL_PROGRESS, { model: 'm', status: 'downloading', phase: 'download' });
-  assert.equal(progressLabel(downloading.state, t), 'm downloading…');
+  assert.equal(progressLabel(downloading.state, t), 'm');
 });
 
 test('fallo de carga y de descarga usan su mensaje y tono danger', () => {
@@ -52,14 +52,14 @@ test('el terminal de descarga ajeno no pisa un progreso activo', () => {
   assert.equal(nextProgress(active, { model: 'b', status: 'downloaded', phase: 'download', value: 1 }), null);
   const done = nextProgress(active, { model: 'a', status: 'downloaded', phase: 'download', value: 1 });
   assert.equal(done.hideDelay, 2000);
-  assert.equal(progressLabel(done.state, t), 'a ██████████ 100%');
+  assert.equal(progressLabel(done.state, t), 'a');
 });
 
 test('el nombre del modelo se recorta a 22 caracteres en la etiqueta', () => {
   const result = nextProgress(INITIAL_PROGRESS, {
     model: 'abcdefghijklmnopqrstuvwxyz0123', status: 'loading', phase: 'load', value: 0,
   });
-  assert.equal(progressLabel(result.state, t), 'abcdefghijklmnopqrstu… ░░░░░░░░░░ 0%');
+  assert.equal(progressLabel(result.state, t), 'abcdefghijklmnopqrstu…');
 });
 
 test('idle no produce etiqueta', () => {
