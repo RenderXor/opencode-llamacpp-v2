@@ -13,6 +13,7 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router o
 
 ### Novedades en 1.3.6
 
+- **Opciones en Desktop**: `/llamacpp-options` abre en OpenCode Desktop una página de ajustes con todas las opciones del plugin, con muestreo por modelo, presupuestos y niveles de razonamiento, como en la TUI.
 - **Progreso en Desktop**: la barra de carga y descarga también se muestra en OpenCode Desktop, en la tira inferior de la ventana, con barra verde y porcentaje, y se oculta al terminar con los mismos retardos que la TUI.
 
 ### Novedades en 1.3.5
@@ -697,6 +698,7 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode o
 
 ### What's new in 1.3.6
 
+- **Desktop options**: `/llamacpp-options` opens a settings page in OpenCode Desktop with every plugin option, including per-model sampling, budgets, and reasoning levels, like in the TUI.
 - **Desktop progress**: the load and download bar also shows in OpenCode Desktop, in the window's bottom strip, with a green bar and percentage, and hides when finished with the same delays as the TUI.
 
 ### What's new in 1.3.5
