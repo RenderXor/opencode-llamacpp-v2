@@ -7,9 +7,13 @@ Plugin para **OpenCode V2** que integra un servidor **llama.cpp en modo router o
 | Dato | Valor |
 | --- | --- |
 | Paquete npm | `@renderxor/opencode-llamacpp-v2` |
-| Versión | `1.3.5` |
+| Versión | `1.3.6` |
 | Compatibilidad | OpenCode V2, API de plugins `2.3.2` |
 | Licencia | MIT |
+
+### Novedades en 1.3.6
+
+- **Progreso en Desktop**: la barra de carga y descarga también se muestra en OpenCode Desktop, en la tira inferior de la ventana, con barra verde y porcentaje, y se oculta al terminar con los mismos retardos que la TUI.
 
 ### Novedades en 1.3.5
 
@@ -687,9 +691,13 @@ Plugin for **OpenCode V2** that integrates a **llama.cpp server in router mode o
 | Item | Value |
 | --- | --- |
 | npm package | `@renderxor/opencode-llamacpp-v2` |
-| Version | `1.3.5` |
+| Version | `1.3.6` |
 | Compatibility | OpenCode V2, plugin API `2.3.2` |
 | License | MIT |
+
+### What's new in 1.3.6
+
+- **Desktop progress**: the load and download bar also shows in OpenCode Desktop, in the window's bottom strip, with a green bar and percentage, and hides when finished with the same delays as the TUI.
 
 ### What's new in 1.3.5
 
