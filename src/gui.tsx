@@ -152,11 +152,11 @@ export default Plugin.define({
                       <Show
                         when={valueKey()}
                         keyed
-                        fallback={<div style="height:100%;width:35%;border-radius:999px;background:#38bdf8;animation:llamacpp-indeterminate 1.4s ease-in-out infinite" />}
+                        fallback={<div style="height:100%;width:35%;border-radius:999px;background:#179a20;animation:llamacpp-indeterminate 1.4s ease-in-out infinite" />}
                       >
                         {key => (
                           <div
-                            style={`height:100%;width:${progressPercent(Number(key))}%;border-radius:999px;background:#38bdf8;transition:width .2s ease`}
+                            style={`height:100%;width:${progressPercent(Number(key))}%;border-radius:999px;background:#179a20;transition:width .2s ease`}
                           />
                         )}
                       </Show>
