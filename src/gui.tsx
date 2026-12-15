@@ -22,6 +22,9 @@ import {
 } from '../lib/gui-options-model.js';
 
 const PAGE_ID = 'llamacpp';
+const CATALOG_NOTICES = new Set([
+  'catalogUpdated', 'catalogOneModel', 'catalogEmpty', 'catalogWithSkipped', 'catalogOneWithSkipped',
+]);
 
 /** @param {string} key */
 const rowId = key => key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace('.', '-').toLowerCase();
@@ -41,6 +44,7 @@ const SIMPLE_ENTRY_KEYS = [
 export default Plugin.define({
   setup(ctx) {
     const [language, setLanguageSignal] = createSignal(ctx.options?.language);
+    const [catalogRevision, setCatalogRevision] = createSignal(0);
     const setLanguage = value => {
       if (isLanguage(value)) setLanguageSignal(value);
     };
@@ -73,6 +77,7 @@ export default Plugin.define({
       onToast: event => {
         const data = event?.data;
         if (!data || typeof data.message !== 'string') return;
+        if (CATALOG_NOTICES.has(data.key)) setCatalogRevision(value => value + 1);
         ctx.toast.show({
           title: typeof data.title === 'string' ? data.title : 'llama.cpp',
           description: isMessageKey(data.key) ? t(data.key, data.values) : data.message,
@@ -126,7 +131,7 @@ export default Plugin.define({
           title: key === 'reset' ? t('reset') : t(paramByKey(key).label),
         }));
       },
-      render: () => <LlamacppSettings ctx={ctx} t={t} locale={locale} setLanguage={setLanguage} />,
+      render: () => <LlamacppSettings ctx={ctx} t={t} locale={locale} setLanguage={setLanguage} catalogRevision={catalogRevision} />,
     });
 
     ctx.add(Slot, {
@@ -180,14 +185,11 @@ export default Plugin.define({
   },
 });
 
-/** @param {{ui:any, label:string, initial:() => string, placeholder?: string, revision: () => number, submitLabel: string, onSubmit:(raw:string)=>void, hasClear?: () => boolean, onClear?: () => void, clearLabel?: string}} props */
+/** @param {{ui:any, label:string, initial:() => string, placeholder?: string, draft: [() => string | undefined, (value:string) => void], submitLabel: string, onSubmit:(raw:string)=>void, hasClear?: () => boolean, onClear?: () => void, clearLabel?: string}} props */
 function TextControl(props) {
   const ui = props.ui;
-  const [text, setText] = createSignal(props.initial());
-  createEffect(() => {
-    props.revision();
-    setText(props.initial());
-  });
+  const [draft, setText] = props.draft;
+  const text = () => draft() ?? props.initial();
   return (
     <div style="display:flex;align-items:center;gap:8px;min-width:0">
       <div style="width:190px;flex:none">
@@ -213,10 +215,9 @@ function TextControl(props) {
 
 function LlamacppSettings(props) {
   const { ctx, t, locale, setLanguage } = props;
-  const [snapshot, setSnapshotSignal] = createSignal(undefined);
+  const [snapshot, setSnapshot] = createSignal(undefined);
   const [error, setError] = createSignal(undefined);
   const [detected, setDetected] = createSignal([]);
-  const [revision, setRevision] = createSignal(0);
   const [view, setView] = createSignal('main');
   const [openModels, setOpenModels] = createSignal(new Set());
   const toggleModel = id => setOpenModels(previous => {
@@ -229,9 +230,13 @@ function LlamacppSettings(props) {
   const rpc = () => ctx.client.rpc(LlamacppRouter);
   const ui = ctx.ui;
 
-  const setSnapshot = next => {
-    setSnapshotSignal(next);
-    setRevision(value => value + 1);
+  // Los controles pueden volver a montarse al recibir el snapshot de otro campo.
+  const drafts = new Map();
+  const fieldId = (path, key?, value?) => JSON.stringify([path, key, value?.mode, value?.field]);
+  const fieldDraft = (path, key?, value?) => {
+    const id = fieldId(path, key, value);
+    if (!drafts.has(id)) drafts.set(id, createSignal(undefined));
+    return drafts.get(id);
   };
 
   const toastError = (key, err) => {
@@ -263,6 +268,8 @@ function LlamacppSettings(props) {
     const fromSnapshot = detectedFromSnapshot(snap());
     return fromSnapshot.length ? fromSnapshot : detected();
   };
+
+  const levelModelIds = snap => modelLevelIds(snap, detected().map(model => model.id));
 
   const listDetected = async () => {
     const mapModels = models => (Array.isArray(models) ? models : [])
@@ -301,7 +308,9 @@ function LlamacppSettings(props) {
     return [];
   };
 
+  let loadId = 0;
   const load = async () => {
+    const id = ++loadId;
     setError(undefined);
     try {
       const next = await readOptionsSnapshot({ getOptions: input => rpc().getOptions(input) }, () => ctx.toast.show({
@@ -309,16 +318,24 @@ function LlamacppSettings(props) {
         description: t('pluginLoading'),
         duration: 3000,
       }));
+      if (id !== loadId) return;
       setSnapshot(next);
       setLanguage(next.effective?.language);
       const fromSnapshot = detectedFromSnapshot(next);
-      setDetected(fromSnapshot.length ? fromSnapshot : await listDetected());
+      const models = fromSnapshot.length ? fromSnapshot : await listDetected();
+      if (id === loadId) setDetected(models);
     } catch (err) {
-      setError(err);
+      if (id === loadId) setError(err);
     }
   };
 
   onMount(() => void load());
+
+  createEffect(() => {
+    if (view() !== 'sampling') return;
+    props.catalogRevision();
+    void load();
+  });
 
   /** @param {any} request */
   const apply = async request => {
@@ -326,7 +343,15 @@ function LlamacppSettings(props) {
       if (request.operation !== 'reset') {
         ctx.toast.show({ title: 'llama.cpp', description: t('applyingOptions'), duration: 1500 });
       }
+      const [draft, setDraft] = drafts.get(fieldId(request.path, request.key, request.value)) ?? [];
+      const submitted = draft?.();
       const result = await rpc().applyOptions(request);
+      ++loadId;
+      if (request.operation === 'reset') {
+        for (const [, clear] of drafts.values()) clear(undefined);
+      } else if (draft && draft() === submitted) {
+        setDraft(undefined);
+      }
       setSnapshot(result.snapshot);
       setLanguage(result.snapshot.effective?.language);
       const pending = result.application === 'pending';
@@ -377,7 +402,7 @@ function LlamacppSettings(props) {
     >
       <TextControl ui={ui}
         label={t(param.label)}
-        revision={revision}
+        draft={fieldDraft(param.key)}
         initial={() => String(effectiveValue(snap(), param.key) ?? '')}
         placeholder={String(param.min)}
         submitLabel={t('save')}
@@ -557,7 +582,7 @@ function LlamacppSettings(props) {
             >
               <TextControl ui={ui}
                 label={label}
-                revision={revision}
+                draft={fieldDraft('sampling', model.id, { mode, field })}
                 initial={() => String(saved() ?? inherited() ?? '')}
                 placeholder={inherited() !== undefined ? String(inherited()) : undefined}
                 submitLabel={t('save')}
@@ -607,7 +632,7 @@ function LlamacppSettings(props) {
         <ui.SettingsRow title={t('addLevel')}>
           <TextControl ui={ui}
             label={t('newLevel')}
-            revision={revision}
+            draft={fieldDraft('reasoning.levels')}
             initial={() => ''}
             placeholder="medium"
             submitLabel={t('addLevel')}
@@ -624,10 +649,10 @@ function LlamacppSettings(props) {
         </ui.SettingsRow>
       </ui.SettingsSection>
       <ui.SettingsSection title={t('modelLevels')} footer={t('modelLevelsHelp')}>
-      <Show when={modelLevelIds(snap(), detectedModels(snap).map(model => model.id)).length === 0}>
+      <Show when={levelModelIds(snap()).length === 0}>
         <ui.SettingsRow title={t('modelLevels')} description={t('noModels')} />
       </Show>
-        <For each={modelLevelIds(snap(), detectedModels(snap).map(model => model.id))}>
+        <For each={levelModelIds(snap())}>
           {id => {
             const names = new Map(detectedModels(snap).map(model => [model.id, model.name]));
             const own = () => (Object.hasOwn(snap().effective.reasoning.models, id)
@@ -642,7 +667,7 @@ function LlamacppSettings(props) {
               >
                 <TextControl ui={ui}
                   label={names.get(id) ?? id}
-                  revision={revision}
+                  draft={fieldDraft('reasoning.models', id)}
                   initial={() => (own() ?? snap().effective.reasoning.levels ?? []).join(', ')}
                   placeholder={(snap().effective.reasoning.levels ?? []).join(', ')}
                   submitLabel={t('save')}
@@ -688,9 +713,9 @@ function LlamacppSettings(props) {
             const excluded = variants.length - applicable.length;
             const values = [...new Set(applicable.map(({ budget }) => Number.isSafeInteger(budget) && budget > 0 ? budget : undefined))];
             const current = configured ?? (values.length === 1 ? values[0] : undefined);
-            const shown = configured ?? values.find(value => value !== undefined);
+            const notApplicable = excluded > 0 && !applicable.length;
             let description;
-            if (excluded > 0 && !applicable.length) {
+            if (notApplicable) {
               description = configured === undefined
                 ? t('budgetNotApplicable')
                 : t('budgetInactiveOverride', { count: configured });
@@ -703,35 +728,41 @@ function LlamacppSettings(props) {
             } else {
               description = applicable.length ? t('inheritedBudget') : t('budgetUndetected');
             }
-            return { configured, current: shown, description };
+            return { configured, current, description, notApplicable };
           };
+          const clear = () => patch('reasoning.budgets', null, level);
           return (
             <ui.SettingsRow title={level} description={info().description}>
-              <TextControl ui={ui}
-                label={t('tokensFor', { level })}
-                revision={revision}
-                initial={() => String(info().current ?? '')}
-                placeholder="4096"
-                submitLabel={t('save')}
-                clearLabel={t('clear')}
-                hasClear={() => info().configured !== undefined}
-                onClear={() => patch('reasoning.budgets', null, level)}
-                onSubmit={raw => {
-                  const { current, configured } = info();
-                  const result = budgetPatch(raw, current, configured);
-                  if (result.error) {
-                    ctx.toast.show({
-                      title: t('invalidBudget'),
-                      description: t('invalidValue', { value: raw }),
-                      variant: 'error',
-                      duration: 6000,
-                    });
-                    return;
-                  }
-                  if (result.noop) return;
-                  patch('reasoning.budgets', result.value, level);
-                }}
-              />
+              <Show when={!info().notApplicable} fallback={
+                <Show when={info().configured !== undefined}>
+                  <ui.Button size="small" variant="ghost" onClick={clear}>{t('clearSavedBudget')}</ui.Button>
+                </Show>
+              }>
+                <TextControl ui={ui}
+                  label={t('tokensFor', { level })}
+                  draft={fieldDraft('reasoning.budgets', level)}
+                  initial={() => String(info().current ?? '')}
+                  placeholder="4096"
+                  submitLabel={t('save')}
+                  clearLabel={t('clear')}
+                  hasClear={() => info().configured !== undefined}
+                  onClear={clear}
+                  onSubmit={raw => {
+                    const { current, configured } = info();
+                    const result = budgetPatch(raw, current, configured);
+                    if (result.error) {
+                      ctx.toast.show({
+                        title: t('invalidBudget'),
+                        description: t('invalidValue', { value: raw }),
+                        variant: 'error',
+                        duration: 6000,
+                      });
+                      return;
+                    }
+                    if (!result.noop) patch('reasoning.budgets', result.value, level);
+                  }}
+                />
+              </Show>
             </ui.SettingsRow>
           );
         }}
