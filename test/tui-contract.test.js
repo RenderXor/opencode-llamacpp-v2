@@ -6,6 +6,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root=dirname(dirname(fileURLToPath(import.meta.url)));
 
+// Aplana un nodo de texto (con hijos inline anidados) a su cadena visible.
+const flatten=node=>{
+  if(typeof node==='string') return node;
+  const children=node?.props?.children;
+  if(Array.isArray(children)) return children.map(flatten).join('');
+  return typeof children==='string'?children:'';
+};
+
 test('TUI registration contract shows toasts and progress and resubscribes after reconnect', async () => {
   const source=await readFile(join(root,'tui.js'),'utf8');
   const altered=source
@@ -115,35 +123,44 @@ test('TUI registration contract shows toasts and progress and resubscribes after
     const loading=slots[0].render();
     assert.equal(loading.type,'text');
     assert.equal(loading.props.fg,'white');
-    assert.match(loading.props.children,/qwen3\.5-4b-mtp/);
-    assert.doesNotMatch(loading.props.children,/text_model/);
-    assert.match(loading.props.children,/25%/);
-    assert.match(loading.props.children,/█/);
-    assert.match(loading.props.children,/░/);
+    const loadingText=flatten(loading);
+    assert.match(loadingText,/qwen3\.5-4b-mtp/);
+    assert.doesNotMatch(loadingText,/text_model/);
+    assert.match(loadingText,/25%/);
+    assert.match(loadingText,/▬/);
+    assert.doesNotMatch(loadingText,/█|░/);
+    const spans=loading.props.children.filter(node=>typeof node==='object'&&node.type==='span');
+    assert.equal(spans.length,2,'la barra lleva relleno verde y resto tenue');
+    assert.equal(spans[0].props.style?.fg,'#179a20');
+    assert.equal(flatten(spans[0]),'▬▬▬');
+    assert.equal(spans[1].props.style?.fg,'white');
+    assert.equal(flatten(spans[1]),'▬'.repeat(9));
 
     listeners.get('progress')[0]({data:{
       model:'qwen3.5-4b-mtp',status:'loading',value:0.75,current:'mmproj_model',
     }});
-    assert.match(slots[0].render().props.children,/mmproj_model.*75%/);
+    const advanced=slots[0].render();
+    assert.match(flatten(advanced),/mmproj_model.*75%/);
+    assert.equal(flatten(advanced.props.children.find(node=>node.props?.style?.fg==='#179a20')),'▬'.repeat(9));
 
     listeners.get('progress')[0]({data:{model:'qwen3.5-4b-mtp',status:'loaded',value:1}});
     const loaded=slots[0].render();
-    assert.match(loaded.props.children,/100%/);
+    assert.match(flatten(loaded),/100%/);
 
     const progress = data => listeners.get('progress')[0]({ data });
     progress({model:'active',status:'downloading',phase:'download',value:0.5});
     progress({model:'other',status:'downloaded',phase:'download',value:1});
-    assert.match(slots[0].render().props.children,/active.*50%/);
+    assert.match(flatten(slots[0].render()),/active.*50%/);
     progress({model:'active',status:'downloaded',phase:'download',value:1});
-    assert.match(slots[0].render().props.children,/active.*100%/);
+    assert.match(flatten(slots[0].render()),/active.*100%/);
     progress({model:'active',status:'downloading',phase:'download',value:0.5});
     progress({model:'active',status:'failed',phase:'download'});
-    assert.match(slots[0].render().props.children,/error al descargar/);
+    assert.match(flatten(slots[0].render()),/error al descargar/);
     progress({model:'active',status:'downloading',phase:'download',value:0.5});
     progress({model:'active',status:'incomplete',phase:'download'});
     assert.equal(slots[0].render(),null);
     progress({model:'active',status:'failed',phase:'load'});
-    assert.match(slots[0].render().props.children,/error al cargar/);
+    assert.match(flatten(slots[0].render()),/error al cargar/);
 
     connectedHandler();
     assert.equal(rpcCalls,2);

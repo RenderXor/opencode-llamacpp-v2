@@ -3,17 +3,17 @@ import assert from 'node:assert/strict';
 import {
   overallProgress,
   progressPercent,
-  formatProgressBar,
+  formatThinBar,
   parseProgressEvent,
 } from '../lib/progress.js';
 import { createSSEParser, readSSE } from '../lib/sse.js';
 
-test('formatProgressBar dibuja la parte llena y la vacía', () => {
-  assert.equal(formatProgressBar(0, 10), '░'.repeat(10));
-  assert.equal(formatProgressBar(0.5, 10), '█'.repeat(5) + '░'.repeat(5));
-  assert.equal(formatProgressBar(1, 10), '█'.repeat(10));
-  assert.equal(formatProgressBar(2, 10), '█'.repeat(10));
-  assert.equal(formatProgressBar(-1, 10), '░'.repeat(10));
+test('formatThinBar dibuja la parte llena y la vacía', () => {
+  assert.deepEqual(formatThinBar(0, 10), { filled: '', empty: '▬'.repeat(10) });
+  assert.deepEqual(formatThinBar(0.5, 10), { filled: '▬'.repeat(5), empty: '▬'.repeat(5) });
+  assert.deepEqual(formatThinBar(1, 10), { filled: '▬'.repeat(10), empty: '' });
+  assert.deepEqual(formatThinBar(2, 10), { filled: '▬'.repeat(10), empty: '' });
+  assert.deepEqual(formatThinBar(-1, 10), { filled: '', empty: '▬'.repeat(10) });
 });
 
 test('progressPercent redondea y acota', () => {

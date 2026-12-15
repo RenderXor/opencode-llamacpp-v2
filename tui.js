@@ -2,11 +2,12 @@ import { Plugin } from '@opencode/plugin/tui';
 import { jsx } from '@opentui/solid/jsx-runtime';
 import { LlamacppRouter } from './rpc.js';
 import { openOptionsMenu } from './lib/options-menu.js';
-import { formatProgressBar, progressPercent } from './lib/progress.js';
+import { formatThinBar, progressPercent } from './lib/progress.js';
 import { clientLocales, formatError, isLanguage, isMessageKey, resolveLocale, translator } from './lib/i18n.js';
 
 const VARIANTS = new Set(['info', 'success', 'warning', 'error']);
-const BAR_WIDTH = 10;
+const BAR_WIDTH = 12;
+const GREEN = '#179a20';
 const VISIBLE = new Set(['loading', 'downloading', 'loaded', 'downloaded', 'failed']);
 const HIDE_DELAY = new Map([['loaded', 2000], ['downloaded', 2000], ['failed', 3000], ['unloaded', 3000], ['incomplete', 3000]]);
 
@@ -96,10 +97,15 @@ export default Plugin.define({
         const key = progress.status === 'downloading' || progress.phase === 'download' ? 'modelDownloading' : 'modelLoading';
         return jsx('text', { fg: context.theme?.text?.base, children: t(key, { model: short }) });
       }
-      const bar = formatProgressBar(value, BAR_WIDTH);
+      const bar = formatThinBar(value, BAR_WIDTH);
       const percent = progressPercent(value);
       const stage = progress.status === 'loading' && progress.current ? ` ${progress.current}` : '';
-      return jsx('text', { fg: context.theme?.text?.base, children: `${short}${stage} ${bar} ${percent}%` });
+      const base = context.theme?.text?.base;
+      const parts = [`${short}${stage} `];
+      if (bar.filled) parts.push(jsx('span', { style: { fg: GREEN }, children: bar.filled }));
+      if (bar.empty) parts.push(jsx('span', { style: { fg: base }, children: bar.empty }));
+      parts.push(` ${percent}%`);
+      return jsx('text', { fg: base, children: parts });
     };
 
     try {
